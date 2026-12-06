@@ -414,16 +414,30 @@ window.MachirikuStore = (function() {
     prop.topDemands.sort((a, b) => b.score - a.score);
     prop.demandScore = Math.round((prop.demandScore + addedTotalScore) * 10) / 10;
 
-    // 住民の声を追加（再投票時は前回の同コメントを置換、自由コメントがあれば追加）
+    // 住民の声を追加（再投票時は前回の同コメントを置換、自由コメントがあれば匿名表記・統一形式で追加）
+    const nowLocal = new Date();
+    const voteDateStr = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
     if (isUpdate && curVote.comment && curVote.comment.trim() && Array.isArray(prop.residentVoices)) {
-      const oldIdx = prop.residentVoices.findIndex(v => v.text === curVote.comment.trim() && v.date === "本日");
+      const oldIdx = prop.residentVoices.findIndex(v =>
+        (curVote.voiceId && v.id === curVote.voiceId) ||
+        (v.text === curVote.comment.trim() && (v.date === curVote.voiceDate || v.date === "本日"))
+      );
       if (oldIdx !== -1) prop.residentVoices.splice(oldIdx, 1);
     }
+    let savedVoiceId = "";
     if (surveyData && surveyData.comment && surveyData.comment.trim()) {
+      const ageRaw = String(state.currentUser.ageGroup || "").trim();
+      const genderRaw = String(state.currentUser.gender || "").trim();
+      const demoParts = [];
+      if (ageRaw && ageRaw !== "未設定") demoParts.push(ageRaw);
+      if (genderRaw && genderRaw !== "回答しない") demoParts.push(genderRaw);
+      const anonAuthor = demoParts.length ? `${demoParts.join("・")}（地域住民）` : "地域住民";
+      savedVoiceId = `voice-${Date.now()}`;
       prop.residentVoices.unshift({
-        author: `${state.currentUser.name}（${selectedLoc ? selectedLoc.label : state.currentUser.livingArea}）`,
+        id: savedVoiceId,
+        author: anonAuthor,
         text: surveyData.comment.trim(),
-        date: "本日"
+        date: voteDateStr
       });
     }
 
@@ -437,7 +451,9 @@ window.MachirikuStore = (function() {
       locationId: selectedLoc ? selectedLoc.id : "loc-home",
       locationLabel: selectedLoc ? selectedLoc.label : "自宅",
       distanceKm: distanceKm,
-      date: new Date().toISOString().slice(0, 10),
+      date: voteDateStr,
+      voiceId: savedVoiceId,
+      voiceDate: voteDateStr,
       comment: surveyData?.comment || "",
       frequency: surveyData?.frequency || "",
       timing: surveyData?.timing || ""
@@ -483,7 +499,10 @@ window.MachirikuStore = (function() {
     });
     prop.votesCount = Math.max(0, (prop.votesCount || 1) - 1);
     if (curVote.comment && curVote.comment.trim() && Array.isArray(prop.residentVoices)) {
-      const voiceIdx = prop.residentVoices.findIndex(v => v.text === curVote.comment.trim() && v.date === "本日");
+      const voiceIdx = prop.residentVoices.findIndex(v =>
+        (curVote.voiceId && v.id === curVote.voiceId) ||
+        (v.text === curVote.comment.trim() && (v.date === curVote.voiceDate || v.date === "本日"))
+      );
       if (voiceIdx !== -1) prop.residentVoices.splice(voiceIdx, 1);
     }
     prop.topDemands.sort((a, b) => b.score - a.score);
@@ -979,11 +998,15 @@ window.MachirikuStore = (function() {
     const latest = published[0] || null;
     const profile = prop.storeProfile || null;
     const tenancy = getTenancyByPropertyId(propId);
+    const app = (state.applications || []).find(a => a.propId === propId && a.status !== "rejected" && a.status !== "withdrawn");
 
     if (profile || latest) {
       const effectiveProg = profile?.progressStatus || latest?.progressStatus || "PREPARING";
       const effectiveOpenDate = profile ? (profile.openDate || "") : (latest?.plannedOpenOn || "");
-      const effectiveStoreName = profile?.storeName || latest?.storeName || prop.contractedStoreName || tenancy?.storeName || "";
+      const effectiveStoreName = profile?.storeName || app?.plannedStoreName || latest?.storeName || prop.contractedStoreName || tenancy?.storeName || "";
+      const effectiveConcept = profile && profile.concept !== undefined
+        ? profile.concept
+        : (prop.storePlan?.concept || app?.concept || app?.message || "");
       const isOpen = effectiveProg === "OPENED";
       prop.status = isOpen ? "opened" : "preparing";
       prop.listingStatus = "CONTRACTED";
@@ -1002,7 +1025,7 @@ window.MachirikuStore = (function() {
         progressStatus: effectiveProg,
         progressLabel: PROGRESS_STATUS_LABELS[effectiveProg] || effectiveProg,
         title: latest?.title || "",
-        concept: latest?.body || "",
+        concept: effectiveConcept,
         openDate: effectiveOpenDate,
         message: latest?.body || "",
         publishedAt: latest?.publishedAt || "",
@@ -1036,8 +1059,9 @@ window.MachirikuStore = (function() {
     if (!prop) return { success: false, message: "対象物件が見つかりません。" };
 
     const storeName = String(profileData.storeName || "").trim();
-    if (!storeName) return { success: false, message: "店舗正式名称を入力してください。" };
+    if (!storeName) return { success: false, message: "店舗名・屋号を入力してください。" };
 
+    const concept = String(profileData.concept ?? "").trim();
     const progressStatus = ["PREPARING", "CONSTRUCTION", "DATE_FIXED", "OPENED"].includes(profileData.progressStatus)
       ? profileData.progressStatus
       : "PREPARING";
@@ -1051,6 +1075,7 @@ window.MachirikuStore = (function() {
     const nowText = new Date().toLocaleString("ja-JP");
     prop.storeProfile = {
       storeName,
+      concept,
       progressStatus,
       progressLabel: PROGRESS_STATUS_LABELS[progressStatus] || progressStatus,
       openDate,

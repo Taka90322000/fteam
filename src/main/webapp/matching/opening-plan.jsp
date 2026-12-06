@@ -3,7 +3,7 @@
   <jsp:param name="title" value="出店計画の作成・公開 | マチリク" />
   <jsp:param name="description" value="契約完了した店舗の開店予定日・進捗状況・住民へのメッセージを投稿して公開します。" />
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261126_matching_v11" />
+  <jsp:param name="assetVersion" value="20261126_matching_v13" />
 </jsp:include>
 
     <section id="s15-section" class="screen-view s15-view" data-screen="S15">
@@ -53,11 +53,18 @@
 
             <form id="s15-profile-form" action="${pageContext.request.contextPath}/matching/opening-plan.jsp" method="POST" aria-labelledby="s15-profile-heading">
               <div class="form-group">
-                <label for="s15-store-name">店舗正式名称 <span class="req-mark">*必須</span></label>
-                <input id="s15-store-name" type="text" name="storeName" class="form-control" required maxlength="150" aria-invalid="false" data-error="s15-store-name-error" placeholder="例: 日光焙煎珈琲スタンド オリオン通り店">
+                <label for="s15-store-name">店舗名・屋号（一般公開用） <span class="req-mark">*必須</span></label>
+                <span id="s15-store-name-hint" class="form-hint-text">「開店のようす」一覧・詳細の見出しに表示されます。法人名ではなく、お客様向けの店名・屋号をご入力ください。</span>
+                <input id="s15-store-name" type="text" name="storeName" class="form-control" required maxlength="150" aria-invalid="false" aria-describedby="s15-store-name-hint" data-error="s15-store-name-error" placeholder="例: 日光焙煎珈琲スタンド オリオン通り店">
                 <div id="s15-store-name-error" class="form-error-msg">
-                  <span role="img" aria-label="エラー">⚠</span> 店舗正式名称を入力してください。
+                  <span role="img" aria-label="エラー">⚠</span> 店舗名・屋号を入力してください。
                 </div>
+              </div>
+
+              <div class="form-group">
+                <label for="s15-store-concept">店舗コンセプト・予定している特徴 <span class="opt-mark">（任意・住民向け掲載）</span></label>
+                <span id="s15-concept-hint" class="form-hint-text">営業時間、メニューやサービスの方向性、ベビーカー対応など地域の声への配慮を記載できます。</span>
+                <textarea id="s15-store-concept" name="concept" class="form-control auto-grow-textarea" maxlength="600" aria-describedby="s15-concept-hint" placeholder="例: 朝7時からテイクアウトできる地元焙煎珈琲と焼きたてパンのお店。段差のない店内でベビーカーでも安心して立ち寄れます。"></textarea>
               </div>
 
               <fieldset class="form-group form-fieldset-reset">
@@ -194,5 +201,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261126_matching_v11" />
+  <jsp:param name="assetVersion" value="20261126_matching_v13" />
 </jsp:include>

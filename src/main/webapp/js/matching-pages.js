@@ -1501,6 +1501,7 @@ window.MachirikuMatchingPages = (function () {
     const profileForm = document.getElementById("s15-profile-form");
     const noticeForm = document.getElementById("s15-plan-form");
     const storeNameEl = document.getElementById("s15-store-name");
+    const storeConceptEl = document.getElementById("s15-store-concept");
     const openDateEl = document.getElementById("s15-open-date");
     const openDateLabel = document.getElementById("s15-open-date-label");
     const genreEl = document.getElementById("s15-genre-display");
@@ -1517,7 +1518,19 @@ window.MachirikuMatchingPages = (function () {
       s15BoundPropForDraft = activeProp.id;
       const appForProp = (state.applications || []).find((a) => a.propId === activeProp.id && a.status !== "rejected");
       if (storeNameEl) {
-        storeNameEl.value = savedProfile?.storeName || tenancy?.storeName || activeProp.storePlan?.storeName || appForProp?.storeName || activeProp.contractedStoreName || "";
+        const candidateName = savedProfile?.storeName
+          || appForProp?.plannedStoreName
+          || activeProp.storePlan?.storeName
+          || tenancy?.storeName
+          || appForProp?.storeName
+          || activeProp.contractedStoreName
+          || "";
+        storeNameEl.value = candidateName;
+      }
+      if (storeConceptEl) {
+        storeConceptEl.value = savedProfile
+          ? (savedProfile.concept || "")
+          : (activeProp.storePlan?.concept || appForProp?.concept || appForProp?.message || "");
       }
       if (openDateEl) {
         openDateEl.value = savedProfile
@@ -1585,7 +1598,8 @@ window.MachirikuMatchingPages = (function () {
       if (!previewEl) return;
       const prog = getSelectedProgress();
       const progLabel = PROGRESS_LABEL_MAP[prog] || "開店準備中";
-      const storeName = storeNameEl?.value.trim() || "（店舗名がここに入ります）";
+      const storeName = storeNameEl?.value.trim() || "（店舗名・屋号がここに入ります）";
+      const storeConcept = storeConceptEl?.value.trim() || "";
       const openDate = openDateEl?.value.trim();
       const rawTitle = titleEl?.value.trim() || "";
       const rawBody = bodyEl?.value.trim() || "";
@@ -1598,6 +1612,7 @@ window.MachirikuMatchingPages = (function () {
         </div>
         <div class="matching-preview-prop">${escapeHtml(activeProp.title)}（${escapeHtml(activeProp.address)}）</div>
         <h3 class="matching-preview-store">${escapeHtml(storeName)}</h3>
+        ${storeConcept ? `<p class="matching-preview-concept">${escapeHtml(storeConcept)}</p>` : ""}
         <div class="matching-preview-post">
           ${hasNoticeDraft ? `
             <h4>${escapeHtml(rawTitle || "（お知らせ見出しがここに入ります）")}</h4>
@@ -1608,7 +1623,7 @@ window.MachirikuMatchingPages = (function () {
               </div>
             ` : ""}
           ` : `
-            <p class="s15-preview-placeholder">お知らせ見出し・本文を入力すると、タイムライン投稿のプレビューが表示されます（店舗名・進捗・開店予定日のみの保存も可能です）。</p>
+            <p class="s15-preview-placeholder">お知らせ見出し・本文を入力すると、タイムライン投稿のプレビューが表示されます（基本情報・コンセプトのみの保存も可能です）。</p>
           `}
         </div>
       `;
@@ -1668,7 +1683,7 @@ window.MachirikuMatchingPages = (function () {
         renderLivePreview();
       };
     });
-    [storeNameEl, openDateEl].forEach((el) => {
+    [storeNameEl, storeConceptEl, openDateEl].forEach((el) => {
       if (el) {
         el.oninput = () => {
           syncProfileStatusUi(true);
@@ -1707,6 +1722,7 @@ window.MachirikuMatchingPages = (function () {
         const res = store.saveOpeningProfile({
           propId: activeProp.id,
           storeName: storeNameEl?.value.trim() || "",
+          concept: storeConceptEl?.value.trim() || "",
           progressStatus: getSelectedProgress(),
           plannedOpenOn: openDateEl?.value.trim() || ""
         });
@@ -1948,6 +1964,71 @@ window.MachirikuMatchingPages = (function () {
   // =========================================================================
   let s05SelectedPropId = "";
 
+  let s05ListFilter = "ALL";
+
+  function formatS05Date(raw) {
+    const str = String(raw || "").trim();
+    if (!str) return "";
+    if (str === "本日" || str === "たった今") {
+      const now = new Date();
+      return `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")}`;
+    }
+    const m = str.match(/(\d{4})\s*[-\/年.]\s*(\d{1,2})\s*[-\/月.]\s*(\d{1,2})/);
+    if (m) {
+      return `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
+    }
+    const parsed = new Date(str);
+    if (!isNaN(parsed.getTime())) {
+      return `${parsed.getFullYear()}/${String(parsed.getMonth() + 1).padStart(2, "0")}/${String(parsed.getDate()).padStart(2, "0")}`;
+    }
+    return str;
+  }
+
+  function resolveS05PropSummary(prop, state) {
+    const publishedUpdates = store.getOpeningPlans(prop.id).filter((p) => p.publicationStatus === "PUBLISHED");
+    const latestUpdate = publishedUpdates[0] || null;
+    const tenancy = store.getTenancyByPropertyId(prop.id);
+    const app = (state.applications || []).find((a) => a.propId === prop.id && a.status !== "rejected" && a.status !== "withdrawn");
+    const corporateNames = new Set(
+      [app?.businessName, tenancy?.businessName, state.users?.business?.businessName]
+        .map((s) => String(s || "").trim())
+        .filter(Boolean)
+    );
+
+    const pickFriendlyName = (...candidates) => {
+      const clean = candidates.map((s) => String(s || "").trim()).filter(Boolean);
+      const shopOnly = clean.find((name) => !corporateNames.has(name));
+      return shopOnly || clean[0] || "";
+    };
+
+    const storeName = prop.storeProfile?.storeName
+      || pickFriendlyName(app?.plannedStoreName, prop.storePlan?.storeName, latestUpdate?.storeName, tenancy?.storeName, prop.contractedStoreName, app?.storeName)
+      || "出店計画の公開をお待ちください";
+    const rawOpenDate = prop.storeProfile
+      ? (prop.storeProfile.openDate || "")
+      : (prop.storePlan?.openDate || latestUpdate?.plannedOpenOn || tenancy?.openedOn || app?.targetOpenDate || "");
+    const openDate = formatS05Date(rawOpenDate);
+    const progressCode = prop.storeProfile?.progressStatus || prop.storePlan?.progressStatus || latestUpdate?.progressStatus || (prop.status === "opened" ? "OPENED" : "PREPARING");
+    const progressLabel = PROGRESS_LABEL_MAP[progressCode] || prop.statusLabel || "開店準備中";
+    const genreName = tenancy?.genreName || app?.genreName || prop.topDemands?.[0]?.label || "";
+    const concept = (prop.storeProfile && prop.storeProfile.concept !== undefined
+      ? prop.storeProfile.concept
+      : (prop.storePlan?.concept || app?.concept || app?.message || "")) || "";
+
+    return {
+      publishedUpdates,
+      latestUpdate,
+      tenancy,
+      app,
+      storeName,
+      openDate,
+      progressCode,
+      progressLabel,
+      genreName,
+      concept
+    };
+  }
+
   function hydrateS05(params = {}) {
     const sectionEl = document.getElementById("s05-section");
     if (!sectionEl) return;
@@ -1957,65 +2038,190 @@ window.MachirikuMatchingPages = (function () {
     const publishedPropIds = new Set(allPublishedPlans.map((p) => p.propId));
     const activeProps = state.properties.filter((p) =>
       publishedPropIds.has(p.id) ||
+      Boolean(p.storeProfile) ||
       Boolean(p.storePlan) ||
       p.status === "preparing" ||
       p.status === "opened" ||
       p.status === "agreed"
     );
 
-    const requestedProp = params?.id ? store.getPropertyById(params.id) : null;
-    const targetProp = requestedProp && (publishedPropIds.has(requestedProp.id) || requestedProp.storePlan || ["preparing", "opened", "agreed"].includes(requestedProp.status))
-      ? requestedProp
-      : (activeProps.find((p) => p.id === s05SelectedPropId) || activeProps[0] || null);
+    const requestedPropId = String(params?.id || "").trim();
+    const requestedProp = requestedPropId ? store.getPropertyById(requestedPropId) : null;
+    const isRequestedActive = Boolean(
+      requestedProp &&
+      (publishedPropIds.has(requestedProp.id) || requestedProp.storeProfile || requestedProp.storePlan || ["preparing", "opened", "agreed"].includes(requestedProp.status))
+    );
 
     const emptyEl = document.getElementById("s05-empty-state");
-    const contentWrap = document.getElementById("s05-content-wrap");
+    const listViewEl = document.getElementById("s05-list-view");
+    const detailViewEl = document.getElementById("s05-detail-view");
+    const headerBadgeEl = document.getElementById("s05-header-badge");
+    const pageTitleEl = document.getElementById("s05-page-title");
+    const pageDescEl = document.getElementById("s05-page-desc");
+    const bcListLink = document.getElementById("s05-bc-list-link");
+    const bcListSep = document.getElementById("s05-bc-list-sep");
+    const bcCurrent = document.getElementById("s05-bc-current");
+    const backListBtn = document.getElementById("s05-back-list-btn");
+    const emptyBackListBtn = document.getElementById("s05-empty-back-list");
 
-    if (!targetProp) {
+    const isResidentRole = (state.currentRole || "resident") === "resident";
+    if (headerBadgeEl) {
+      headerBadgeEl.hidden = isResidentRole;
+    }
+
+    // --- ケース1: ?id= 指定なし -> 一覧画面を表示 ---
+    if (!requestedPropId) {
+      if (detailViewEl) detailViewEl.hidden = true;
+      if (bcListLink) bcListLink.hidden = true;
+      if (bcListSep) bcListSep.hidden = true;
+      if (bcCurrent) bcCurrent.textContent = "開店のようす";
+      if (backListBtn) backListBtn.hidden = true;
+      if (pageTitleEl) pageTitleEl.textContent = "開店のようす・出店進捗一覧";
+      if (pageDescEl) {
+        pageDescEl.hidden = false;
+        pageDescEl.textContent = "宇都宮市内で出店が決まった店舗の準備状況や開店予定日を一覧で確認できます。";
+      }
+
+      if (!activeProps.length) {
+        if (emptyEl) emptyEl.hidden = false;
+        if (emptyBackListBtn) emptyBackListBtn.hidden = true;
+        if (listViewEl) listViewEl.hidden = true;
+        return;
+      }
+
+      if (emptyEl) emptyEl.hidden = true;
+      if (listViewEl) listViewEl.hidden = false;
+
+      const listTabsEl = document.getElementById("s05-list-tabs");
+      const listGridEl = document.getElementById("s05-list-grid");
+      const listFilteredEmptyEl = document.getElementById("s05-list-filtered-empty");
+      const followedSet = new Set(state.currentUser?.followedProps || []);
+
+      const renderS05List = () => {
+        const items = activeProps.map((prop) => ({ prop, info: resolveS05PropSummary(prop, state) }));
+        const filtered = items.filter(({ info }) => {
+          if (s05ListFilter === "ALL") return true;
+          if (s05ListFilter === "PREP") return info.progressCode === "PREPARING" || info.progressCode === "CONSTRUCTION";
+          return info.progressCode === s05ListFilter;
+        });
+
+        setText("s05-project-count", String(filtered.length));
+        if (listFilteredEmptyEl) listFilteredEmptyEl.hidden = filtered.length > 0;
+        if (!listGridEl) return;
+
+        listGridEl.innerHTML = filtered.map(({ prop, info }) => {
+          const isFollowed = followedSet.has(prop.id);
+          const dateLabelText = info.openDate
+            ? (info.progressCode === "OPENED" ? `開店日: ${info.openDate}` : `開店予定: ${info.openDate}`)
+            : "開店予定: 調整中";
+          const latestDate = info.latestUpdate
+            ? formatS05Date(info.latestUpdate.publishedAt || info.latestUpdate.updatedAt || info.latestUpdate.createdAt)
+            : "";
+
+          return `
+            <article class="detail-card s05-list-card">
+              <img class="s05-list-card-img" src="${escapeHtml(resolveAssetUrl(prop.coverImage || PLACEHOLDER_IMG))}" alt="${escapeHtml(info.storeName)}（${escapeHtml(prop.title)}）">
+              <header class="s05-list-card-head">
+                <div class="manage-prop-badges">
+                  <span class="badge-status ${info.progressCode === "OPENED" ? "status-opened" : "status-preparing"}">${escapeHtml(info.progressLabel)}</span>
+                  ${info.genreName ? `<span class="qual-badge">${escapeHtml(info.genreName)}</span>` : ""}
+                  ${isFollowed ? `<span class="apply-summary-pill is-followed">フォロー中</span>` : ""}
+                </div>
+                <h2 class="s05-list-card-title">
+                  <a class="card-link" href="${escapeHtml(matchingUrl("progress.jsp", { id: prop.id }))}">${escapeHtml(info.storeName)}</a>
+                </h2>
+                <p class="s05-list-card-keymeta">
+                  <span class="s05-list-card-date">${escapeHtml(dateLabelText)}</span>
+                  <span class="s05-list-card-prop">${escapeHtml(prop.title)} ／ ${escapeHtml(prop.address)}</span>
+                </p>
+              </header>
+              <div class="s05-list-card-body">
+                ${info.concept ? `<p class="s05-list-card-concept-text">${escapeHtml(info.concept)}</p>` : ""}
+                ${info.latestUpdate ? `
+                  <div class="s05-list-card-report">
+                    <div class="s05-list-card-report-head">
+                      <span class="s05-list-card-report-label">最新レポート</span>
+                      ${latestDate ? `<time class="apply-item-date">${escapeHtml(latestDate)}</time>` : ""}
+                    </div>
+                    <p class="s05-list-card-report-title">${escapeHtml(info.latestUpdate.title)}</p>
+                    ${info.latestUpdate.body ? `<p class="s05-list-card-report-excerpt">${escapeHtml(info.latestUpdate.body)}</p>` : ""}
+                  </div>
+                ` : ""}
+              </div>
+              <footer class="s05-list-card-foot">
+                <span class="s05-list-card-cta">進捗を見る</span>
+              </footer>
+            </article>
+          `;
+        }).join("");
+
+        listGridEl.querySelectorAll("img.s05-list-card-img").forEach((imgEl) => {
+          imgEl.onerror = function () {
+            if (window.MachirikuScreens?.handlePropertyImageError) {
+              window.MachirikuScreens.handlePropertyImageError(this);
+            }
+          };
+        });
+      };
+
+      const applyListTab = (btn) => {
+        if (!btn) return;
+        s05ListFilter = btn.getAttribute("data-s05-filter") || "ALL";
+        listTabsEl?.querySelectorAll("[data-s05-filter]").forEach((t) => {
+          t.setAttribute("aria-pressed", String(t === btn));
+        });
+        renderS05List();
+      };
+
+      if (listTabsEl) {
+        listTabsEl.querySelectorAll("[data-s05-filter]").forEach((btn) => {
+          const val = btn.getAttribute("data-s05-filter");
+          btn.setAttribute("aria-pressed", String(val === s05ListFilter));
+          btn.onclick = () => applyListTab(btn);
+        });
+      }
+
+      renderS05List();
+      return;
+    }
+
+    // --- ケース2: ?id= 指定ありだが該当・未公開 ---
+    if (!isRequestedActive || !requestedProp) {
+      if (listViewEl) listViewEl.hidden = true;
+      if (detailViewEl) detailViewEl.hidden = true;
+      if (bcListLink) bcListLink.hidden = false;
+      if (bcListSep) bcListSep.hidden = false;
+      if (bcCurrent) bcCurrent.textContent = requestedProp ? requestedProp.title : "開店のようす";
+      if (backListBtn) backListBtn.hidden = false;
+      if (pageTitleEl) pageTitleEl.textContent = "開店のようす・出店進捗";
+      if (pageDescEl) pageDescEl.hidden = true;
       if (emptyEl) {
         emptyEl.hidden = false;
+        if (emptyBackListBtn) emptyBackListBtn.hidden = false;
         if (requestedProp) {
           setText("s05-empty-title", `「${requestedProp.title}」の開店お知らせはまだありません`);
           setText("s05-empty-desc", "出店者が決まり、出店計画が公開されるとここに工事や開店の進捗が表示されます。");
         }
       }
-      if (contentWrap) contentWrap.hidden = true;
       return;
     }
 
+    // --- ケース3: 個別店舗の開店のようす詳細画面 ---
+    const targetProp = requestedProp;
     if (emptyEl) emptyEl.hidden = true;
-    if (contentWrap) contentWrap.hidden = false;
+    if (listViewEl) listViewEl.hidden = true;
+    if (detailViewEl) detailViewEl.hidden = false;
     s05SelectedPropId = targetProp.id;
 
-    // プロジェクト切替バー
-    const switcherBar = document.getElementById("s05-switcher-bar");
-    const propSelect = document.getElementById("s05-prop-select");
-    setText("s05-project-count", String(activeProps.length));
-    if (switcherBar && propSelect) {
-      switcherBar.hidden = activeProps.length <= 1;
-      propSelect.innerHTML = activeProps.map((p) => {
-        const sName = p.storePlan?.storeName || p.contractedStoreName || p.title;
-        return `<option value="${escapeHtml(p.id)}" ${p.id === targetProp.id ? "selected" : ""}>${escapeHtml(sName)}（${escapeHtml(p.title)}）</option>`;
-      }).join("");
-      propSelect.onchange = () => {
-        s05SelectedPropId = propSelect.value;
-        window.location.href = matchingUrl("progress.jsp", { id: s05SelectedPropId });
-      };
-    }
+    const info = resolveS05PropSummary(targetProp, state);
+    const { publishedUpdates, latestUpdate, storeName, openDate, progressCode, progressLabel, genreName, concept } = info;
 
-    // 公開中お知らせ（下書き・アーカイブは除外！）
-    const publishedUpdates = store.getOpeningPlans(targetProp.id).filter((p) => p.publicationStatus === "PUBLISHED");
-    const latestUpdate = publishedUpdates[0] || null;
-    const tenancy = store.getTenancyByPropertyId(targetProp.id);
-    const app = (state.applications || []).find((a) => a.propId === targetProp.id && a.status !== "rejected" && a.status !== "withdrawn");
-
-    const storeName = targetProp.storeProfile?.storeName || targetProp.storePlan?.storeName || latestUpdate?.storeName || tenancy?.storeName || targetProp.contractedStoreName || app?.storeName || "出店計画の公開をお待ちください";
-    const openDate = targetProp.storeProfile
-      ? (targetProp.storeProfile.openDate || "")
-      : (targetProp.storePlan?.openDate || latestUpdate?.plannedOpenOn || tenancy?.openedOn || app?.targetOpenDate || "");
-    const progressCode = targetProp.storeProfile?.progressStatus || targetProp.storePlan?.progressStatus || latestUpdate?.progressStatus || (targetProp.status === "opened" ? "OPENED" : "PREPARING");
-    const progressLabel = PROGRESS_LABEL_MAP[progressCode] || targetProp.statusLabel || "開店準備中";
-    const genreName = tenancy?.genreName || app?.genreName || targetProp.topDemands?.[0]?.label || "";
+    if (bcListLink) bcListLink.hidden = false;
+    if (bcListSep) bcListSep.hidden = false;
+    if (bcCurrent) bcCurrent.textContent = storeName;
+    if (backListBtn) backListBtn.hidden = false;
+    if (pageTitleEl) pageTitleEl.textContent = "開店のようす・出店進捗";
+    if (pageDescEl) pageDescEl.hidden = true;
 
     const heroImg = document.getElementById("s05-hero-img");
     if (heroImg) {
@@ -2038,11 +2244,29 @@ window.MachirikuMatchingPages = (function () {
       genrePill.hidden = !genreName;
       genrePill.textContent = genreName;
     }
-    setText("s05-open-date-pill", openDate
-      ? (progressCode === "OPENED" ? `開店日: ${openDate}` : `OPEN予定: ${openDate}`)
-      : "オープン予定日: 調整中");
     setText("s05-store-title", storeName);
-    setText("s05-prop-meta", `${targetProp.title} ／ ${targetProp.address}（${targetProp.access || ""}）`);
+
+    // 左カラムへ物件の基本情報と店舗コンセプトを集約（右サイドバーとの重複を排除）
+    const heroSpecsEl = document.getElementById("s05-prop-specs");
+    if (heroSpecsEl) {
+      heroSpecsEl.innerHTML = `
+        <div><dt>物件</dt><dd>${escapeHtml(targetProp.title)}</dd></div>
+        <div><dt>所在地</dt><dd>${escapeHtml(targetProp.address)}</dd></div>
+        <div><dt>アクセス</dt><dd>${escapeHtml(targetProp.access || "—")}</dd></div>
+        <div><dt>${progressCode === "OPENED" ? "開店日" : "開店予定"}</dt><dd>${escapeHtml(openDate || "調整中")}</dd></div>
+      `;
+    }
+    const conceptBoxEl = document.getElementById("s05-hero-concept-box");
+    const conceptTextEl = document.getElementById("s05-hero-concept-text");
+    if (conceptBoxEl && conceptTextEl) {
+      if (concept) {
+        conceptBoxEl.hidden = false;
+        conceptTextEl.textContent = concept;
+      } else {
+        conceptBoxEl.hidden = true;
+        conceptTextEl.textContent = "";
+      }
+    }
 
     // 5段階ステップバー
     const stepsEl = document.getElementById("s05-opening-steps");
@@ -2050,7 +2274,7 @@ window.MachirikuMatchingPages = (function () {
       const stages = ["希望を集める", "出店者を選ぶ", "契約・引き渡し", "開店の準備", "開店"];
       let stageIdx = 3;
       if (progressCode === "OPENED" || targetProp.status === "opened") stageIdx = 4;
-      else if (targetProp.status === "agreed" && !latestUpdate) stageIdx = 2;
+      else if (targetProp.status === "agreed" && !latestUpdate && !targetProp.storeProfile) stageIdx = 2;
       else if (targetProp.status === "reviewing") stageIdx = 1;
       else if (targetProp.status === "voting" || targetProp.status === "listed") stageIdx = 0;
 
@@ -2060,31 +2284,34 @@ window.MachirikuMatchingPages = (function () {
       }).join("");
     }
 
-    // 公開お知らせタイムライン
+    // 公開お知らせタイムライン（日付を YYYY/MM/DD に統一）
     const timelineEl = document.getElementById("s05-timeline-list");
     setText("s05-updates-count", `${publishedUpdates.length}件`);
     if (timelineEl) {
       if (publishedUpdates.length) {
-        timelineEl.innerHTML = publishedUpdates.map((u, uIdx) => `
-          <article class="s05-update-card">
-            <div class="s05-update-head">
-              <span class="qual-badge">${escapeHtml(u.progressLabel || u.progressStatus)}</span>
-              <time class="apply-item-date">${escapeHtml(u.publishedAt || u.updatedAt || "")}</time>
-            </div>
-            <h3 class="s05-update-title">${escapeHtml(u.title)}</h3>
-            <p class="story-content-body">${escapeHtml(u.body || "")}</p>
-            ${Array.isArray(u.photos) && u.photos.length ? `
-              <div class="s05-update-photos" data-update-idx="${uIdx}">
-                ${u.photos.map((ph, pIdx) => `
-                  <button type="button" class="confirm-photo-item confirm-photo-btn" data-s05-photo="${pIdx}" aria-label="${escapeHtml(ph.label || "準備写真")}を拡大表示">
-                    <img src="${escapeHtml(resolveAssetUrl(ph.url))}" alt="">
-                    <span class="confirm-photo-label">${escapeHtml(ph.label || `写真 ${pIdx + 1}`)}</span>
-                  </button>
-                `).join("")}
+        timelineEl.innerHTML = publishedUpdates.map((u, uIdx) => {
+          const displayDate = formatS05Date(u.publishedAt || u.updatedAt || u.createdAt || "");
+          return `
+            <article class="s05-update-card">
+              <div class="s05-update-head">
+                <span class="qual-badge">${escapeHtml(u.progressLabel || u.progressStatus)}</span>
+                <time class="apply-item-date">${escapeHtml(displayDate)}</time>
               </div>
-            ` : ""}
-          </article>
-        `).join("");
+              <h3 class="s05-update-title">${escapeHtml(u.title)}</h3>
+              <p class="story-content-body">${escapeHtml(u.body || "")}</p>
+              ${Array.isArray(u.photos) && u.photos.length ? `
+                <div class="s05-update-photos" data-update-idx="${uIdx}">
+                  ${u.photos.map((ph, pIdx) => `
+                    <button type="button" class="confirm-photo-item confirm-photo-btn" data-s05-photo="${pIdx}" aria-label="${escapeHtml(ph.label || "準備写真")}を拡大表示">
+                      <img src="${escapeHtml(resolveAssetUrl(ph.url))}" alt="">
+                      <span class="confirm-photo-label">${escapeHtml(ph.label || `写真 ${pIdx + 1}`)}</span>
+                    </button>
+                  `).join("")}
+                </div>
+              ` : ""}
+            </article>
+          `;
+        }).join("");
 
         timelineEl.onclick = (e) => {
           const btn = e.target.closest("[data-s05-photo]");
@@ -2095,14 +2322,14 @@ window.MachirikuMatchingPages = (function () {
           const photos = publishedUpdates[uIdx]?.photos || [];
           openPhotoLightbox(photos, pIdx);
         };
-      } else if (targetProp.storePlan && (targetProp.storePlan.title || targetProp.storePlan.message || targetProp.storePlan.concept)) {
+      } else if (targetProp.storePlan && (targetProp.storePlan.title || targetProp.storePlan.message)) {
         timelineEl.innerHTML = `
           <article class="s05-update-card">
             <div class="s05-update-head">
               <span class="qual-badge">${escapeHtml(progressLabel)}</span>
             </div>
             <h3 class="s05-update-title">${escapeHtml(targetProp.storePlan.title || `${storeName} 開店準備のお知らせ`)}</h3>
-            <p class="story-content-body">${escapeHtml(targetProp.storePlan.message || targetProp.storePlan.concept || "")}</p>
+            <p class="story-content-body">${escapeHtml(targetProp.storePlan.message || "")}</p>
           </article>
         `;
       } else if (targetProp.storeProfile || targetProp.storePlan) {
@@ -2112,35 +2339,47 @@ window.MachirikuMatchingPages = (function () {
       }
     }
 
-    // 地域の声
-    const voicesEl = document.getElementById("s05-voices-list");
-    if (voicesEl) {
-      const voices = targetProp.residentVoices || [];
-      voicesEl.innerHTML = voices.length
-        ? voices.map((v) => `<div class="quote-bubble"><p>${escapeHtml(v.text)}</p><p class="quote-meta">${escapeHtml(v.author)}${v.date ? ` ・ ${escapeHtml(v.date)}` : ""}</p></div>`).join("")
-        : `<p class="sample-note">まだ地域の声は寄せられていません。</p>`;
+    // サイドペイン：フォローボタン（店舗対象表記・ログイン要否明確化）＆ 投票参加数 ＆ 関連リンク
+    const isAuthenticated = Boolean(state.currentUser?.isLoggedIn) || Boolean(window.MachirikuApp?.isUserAuthenticated?.());
+    const followed = isAuthenticated && Boolean(state.currentUser?.followedProps?.includes(targetProp.id));
+    const followDescEl = document.getElementById("s05-follow-desc");
+    if (followDescEl) {
+      followDescEl.textContent = isAuthenticated
+        ? "フォローすると、サイト内の通知と「フォロー」一覧で工事の進捗や開店のお知らせを確認できます。"
+        : "ログイン後、サイト内の通知と「フォロー」一覧で工事の進捗や開店のお知らせを確認できます。";
     }
-
-    // サイドペイン：フォローボタン＆スペック＆リンク
-    const followed = Boolean(state.currentUser?.followedProps?.includes(targetProp.id));
     const followBtn = document.getElementById("s05-follow-btn");
     if (followBtn) {
       followBtn.setAttribute("aria-pressed", String(followed));
-      followBtn.textContent = followed ? "フォロー中（解除する）" : "この物件をフォローする";
+      followBtn.textContent = !isAuthenticated
+        ? "ログインしてこの店舗をフォロー"
+        : (followed ? "フォロー中（解除する）" : "この店舗をフォローする");
       followBtn.onclick = () => {
+        if (!isAuthenticated) {
+          const loginHref = buildUrl("/jp/machiriku/servlet/auth/Login.action");
+          openConfirmDialog({
+            id: "s05-follow-login-dialog",
+            title: "ログインしてこの店舗をフォロー",
+            subtitle: `${storeName}（${targetProp.title}）`,
+            desc: "ログイン後、サイト内の通知と「フォロー」一覧で工事の進捗や開店のお知らせを確認できます。ログイン画面へ移動しますか？",
+            confirmLabel: "ログイン画面へ進む",
+            onConfirm: () => {
+              window.location.href = loginHref;
+            }
+          });
+          return;
+        }
         store.toggleFollowProperty(targetProp.id);
         const nowFollowed = Boolean(store.getState().currentUser?.followedProps?.includes(targetProp.id));
-        window.MachirikuApp?.showToast?.(nowFollowed ? "物件をフォローしました。開店進捗をお知らせします" : "フォローを解除しました");
+        window.MachirikuApp?.showToast?.(nowFollowed
+          ? "店舗をフォローしました。サイト内の通知と「フォロー」一覧から最新情報を確認できます"
+          : "フォローを解除しました");
       };
     }
 
     const sideSpecs = document.getElementById("s05-side-specs");
     if (sideSpecs) {
       sideSpecs.innerHTML = `
-        <div><dt>物件名</dt><dd>${escapeHtml(targetProp.title)}</dd></div>
-        <div><dt>所在地</dt><dd>${escapeHtml(targetProp.address)}</dd></div>
-        <div><dt>アクセス</dt><dd>${escapeHtml(targetProp.access || "—")}</dd></div>
-        <div><dt>開店予定</dt><dd>${escapeHtml(openDate || "調整中")}</dd></div>
         <div><dt>投票参加</dt><dd>${Number(targetProp.votesCount || 0)} 名の住民が投票</dd></div>
       `;
     }

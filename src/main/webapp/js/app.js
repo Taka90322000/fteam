@@ -960,6 +960,7 @@ window.MachirikuApp = (function() {
     init,
     navigate,
     getCurrentScreen: () => currentScreenId,
+    isUserAuthenticated,
     showToast,
     updateHeaderTicker,
     logout: (isOnboarding) => MachirikuScreens.handleLogout(isOnboarding)
