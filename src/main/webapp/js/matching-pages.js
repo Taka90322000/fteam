@@ -58,7 +58,32 @@ window.MachirikuMatchingPages = (function () {
   }
 
   function formatRent(num) {
-    return (Number(num || 0) / 10000).toLocaleString("ja-JP", { maximumFractionDigits: 4 });
+    const man = Math.round((Number(num || 0) / 10000) * 10) / 10;
+    return man.toLocaleString("ja-JP", { maximumFractionDigits: 1 });
+  }
+
+  function formatTsubo(num) {
+    const val = Number(num);
+    if (!Number.isFinite(val) || val <= 0) return "-";
+    return (Math.round(val * 10) / 10).toLocaleString("ja-JP", { maximumFractionDigits: 1 });
+  }
+
+  function formatRentRange(minYen, maxYen) {
+    const hasMin = minYen != null && minYen !== "" && Number(minYen) > 0;
+    const hasMax = maxYen != null && maxYen !== "" && Number(maxYen) > 0;
+    if (hasMin && hasMax) return `${formatRent(minYen)}〜${formatRent(maxYen)}万円`;
+    if (hasMax) return `〜${formatRent(maxYen)}万円`;
+    if (hasMin) return `${formatRent(minYen)}万円〜`;
+    return "未登録（要相談）";
+  }
+
+  function formatTsuboRange(minTsubo, maxTsubo) {
+    const hasMin = minTsubo != null && minTsubo !== "" && Number(minTsubo) > 0;
+    const hasMax = maxTsubo != null && maxTsubo !== "" && Number(maxTsubo) > 0;
+    if (hasMin && hasMax) return `${formatTsubo(minTsubo)}〜${formatTsubo(maxTsubo)}坪`;
+    if (hasMax) return `〜${formatTsubo(maxTsubo)}坪`;
+    if (hasMin) return `${formatTsubo(minTsubo)}坪〜`;
+    return "未登録（要相談）";
   }
 
   function setText(id, val) {
@@ -531,9 +556,17 @@ window.MachirikuMatchingPages = (function () {
   // S13: matching/offer.jsp (事業主への出店オファー / オーナー)
   // =========================================================================
   let s13StatusFilter = "ALL";
+  let s13ActiveViewTab = "create";
+  let s13CreationKind = "MANUAL";
   let s13EditingOfferId = "";
   let s13SelectedPropId = "";
   let s13SelectedBizId = "";
+
+  const AREA_MATCH_ALIASES = {
+    "中心市街地": ["江野町", "オリオン", "本町", "大通り", "池上町", "東武宇都宮", "伝馬町", "ユニオン", "中央", "釜川", "馬場通り"],
+    "戸祭": ["戸祭", "上戸祭", "中戸祭", "競輪場通り"],
+    "駐車場付きロードサイド": ["駐車場", "ロードサイド", "戸祭", "御幸ケ原"]
+  };
 
   function getOfferCandidates() {
     const base = Array.isArray(data.OFFER_CANDIDATE_BUSINESSES) ? data.OFFER_CANDIDATE_BUSINESSES : [];
@@ -546,15 +579,126 @@ window.MachirikuMatchingPages = (function () {
           ...b,
           name: activeBiz.name || b.name,
           businessName: activeBiz.businessName || activeBiz.company || b.businessName,
+          preferredArea: activeBiz.preferredArea || b.preferredArea,
           preferredIndustries: Array.isArray(activeBiz.preferredIndustries) && activeBiz.preferredIndustries.length
             ? activeBiz.preferredIndustries
             : b.preferredIndustries,
+          preferredRentMin: Number.isFinite(Number(activeBiz.preferredRentMin)) && Number(activeBiz.preferredRentMin) > 0
+            ? Number(activeBiz.preferredRentMin)
+            : b.preferredRentMin,
+          preferredRentMax: Number.isFinite(Number(activeBiz.preferredRentMax)) && Number(activeBiz.preferredRentMax) > 0
+            ? Number(activeBiz.preferredRentMax)
+            : b.preferredRentMax,
+          preferredAreaTsuboMin: Number.isFinite(Number(activeBiz.preferredAreaTsuboMin)) && Number(activeBiz.preferredAreaTsuboMin) > 0
+            ? Number(activeBiz.preferredAreaTsuboMin)
+            : b.preferredAreaTsuboMin,
+          preferredAreaTsuboMax: Number.isFinite(Number(activeBiz.preferredAreaTsuboMax)) && Number(activeBiz.preferredAreaTsuboMax) > 0
+            ? Number(activeBiz.preferredAreaTsuboMax)
+            : b.preferredAreaTsuboMax,
           avgSatisfaction: activeBiz.avgSatisfaction || 0,
           reviewCount: activeBiz.reviewCount || 0
         };
       }
       return b;
     });
+  }
+
+  function evaluateCandidateMatch(biz, prop) {
+    const badges = [];
+    let score = 0;
+    const topDemands = prop?.topDemands || [];
+    const prefIds = Array.isArray(biz?.preferredIndustries) ? biz.preferredIndustries : [];
+    const matchedGenres = [];
+    let demandRank = 99;
+
+    topDemands.slice(0, 3).forEach((d, idx) => {
+      if (prefIds.includes(d.subcatId)) {
+        matchedGenres.push(data.SUBCATS?.[d.subcatId]?.name || d.label || d.subcatId);
+        if (idx + 1 < demandRank) demandRank = idx + 1;
+      }
+    });
+
+    if (demandRank === 1) {
+      score += 40;
+      badges.push({ label: "需要1位一致", kind: "top" });
+    } else if (demandRank <= 3) {
+      score += 25;
+      badges.push({ label: "上位需要一致", kind: "good" });
+    }
+
+    const propText = [
+      prop?.title,
+      prop?.sourceArea,
+      prop?.address,
+      prop?.access,
+      prop?.subtitle,
+      prop?.parking,
+      ...(Array.isArray(prop?.features) ? prop.features : [])
+    ].filter(Boolean).join(" ");
+
+    const rawTokens = String(biz?.preferredArea || "")
+      .split(/[・、,\s/／]+/)
+      .map((t) => t.replace(/宇都宮市|周辺|付近|エリア/g, "").trim())
+      .filter(Boolean);
+
+    const expandedKeywords = new Set();
+    rawTokens.forEach((tok) => {
+      if (tok.length >= 2) expandedKeywords.add(tok);
+      Object.entries(AREA_MATCH_ALIASES).forEach(([aliasKey, targets]) => {
+        if (tok.includes(aliasKey) || aliasKey.includes(tok)) {
+          targets.forEach((t) => expandedKeywords.add(t));
+        }
+      });
+    });
+
+    const areaMatched = Array.from(expandedKeywords).some((kw) => propText.includes(kw));
+    if (areaMatched) {
+      score += 25;
+      badges.push({ label: "エリア一致", kind: "good" });
+    }
+
+    const propRent = Number(prop?.rent || 0);
+    const hasRentPref = biz?.preferredRentMin != null || biz?.preferredRentMax != null;
+    let rentFit = "unset";
+    if (propRent > 0 && hasRentPref) {
+      const minOk = biz.preferredRentMin == null || propRent >= Number(biz.preferredRentMin);
+      const maxOk = biz.preferredRentMax == null || propRent <= Number(biz.preferredRentMax);
+      if (minOk && maxOk) {
+        score += 20;
+        rentFit = "ok";
+        badges.push({ label: "予算内", kind: "budget" });
+      } else {
+        rentFit = !maxOk ? "high" : "low";
+      }
+    }
+
+    const propTsubo = Number(prop?.areaTsubo || 0);
+    const hasTsuboPref = biz?.preferredAreaTsuboMin != null || biz?.preferredAreaTsuboMax != null;
+    let tsuboFit = "unset";
+    if (propTsubo > 0 && hasTsuboPref) {
+      const minOk = biz.preferredAreaTsuboMin == null || propTsubo >= Number(biz.preferredAreaTsuboMin);
+      const maxOk = biz.preferredAreaTsuboMax == null || propTsubo <= Number(biz.preferredAreaTsuboMax);
+      if (minOk && maxOk) {
+        score += 15;
+        tsuboFit = "ok";
+        badges.push({ label: "規模一致", kind: "size" });
+      } else {
+        tsuboFit = !maxOk ? "large" : "small";
+      }
+    }
+
+    return { score, badges, matchedGenres, demandRank, areaMatched, rentFit, tsuboFit };
+  }
+
+  function getSortedCandidates(candidates, prop) {
+    return candidates
+      .map((biz, idx) => ({ biz, idx, match: evaluateCandidateMatch(biz, prop) }))
+      .sort((a, b) => {
+        if (b.match.score !== a.match.score) return b.match.score - a.match.score;
+        if (a.match.demandRank !== b.match.demandRank) return a.match.demandRank - b.match.demandRank;
+        if (a.match.areaMatched !== b.match.areaMatched) return a.match.areaMatched ? -1 : 1;
+        return a.idx - b.idx;
+      });
   }
 
   function hydrateS13(params = {}) {
@@ -574,23 +718,29 @@ window.MachirikuMatchingPages = (function () {
     const ownedProps = state.properties.filter((p) => ownerIds.has(p.id) || p.ownerId === state.users?.owner?.id);
     const selectableProps = ownedProps.length ? ownedProps : state.properties;
 
-    // KPI更新
+    // KPI・タブ件数更新
     setText("s13-kpi-sent", String(offers.filter((o) => o.offerStatus === "SENT").length));
     setText("s13-kpi-accepted", String(offers.filter((o) => o.offerStatus === "ACCEPTED").length));
     setText("s13-kpi-draft", String(offers.filter((o) => o.offerStatus === "DRAFT").length));
     setText("s13-kpi-candidates", String(candidates.length));
+    setText("s13-tab-history-count", String(offers.length));
 
-    // 初期物件・事業主選択
     const propSelect = document.getElementById("s13-prop-select");
-    const bizSelect = document.getElementById("s13-biz-select");
+    const bizSectionEl = document.getElementById("s13-biz-section");
+    const candListEl = document.getElementById("s13-candidate-list");
+    const bizErrorEl = document.getElementById("s13-biz-error");
+    const step3LegendEl = document.getElementById("s13-step3-legend");
+    const autoSummaryEl = document.getElementById("s13-auto-mode-summary");
+    const form = document.getElementById("s13-offer-form");
+    const msgEl = document.getElementById("s13-message");
+    const draftBtn = document.getElementById("s13-save-draft-btn");
+    const submitBtn = document.getElementById("s13-submit-btn");
+
     if (!s13SelectedPropId) {
       s13SelectedPropId = params?.propId || params?.id || selectableProps[0]?.id || "";
     }
     if (!selectableProps.some((p) => p.id === s13SelectedPropId)) {
       s13SelectedPropId = selectableProps[0]?.id || "";
-    }
-    if (!s13SelectedBizId) {
-      s13SelectedBizId = params?.bizId || candidates[0]?.id || "";
     }
 
     if (propSelect) {
@@ -601,13 +751,105 @@ window.MachirikuMatchingPages = (function () {
     }
 
     const getActiveProp = () => store.getPropertyById(propSelect?.value || s13SelectedPropId) || selectableProps[0];
+    const getSelectedBizId = () => {
+      const checked = candListEl?.querySelector('input[name="businessUserId"]:checked');
+      return checked ? checked.value : s13SelectedBizId;
+    };
+
+    // 初期事業主選択（指定がなければ現在物件に最も適合する事業主を優先）
+    const initSorted = getSortedCandidates(candidates, getActiveProp());
+    if (params?.bizId && candidates.some((c) => c.id === params.bizId)) {
+      s13SelectedBizId = params.bizId;
+    } else if (!s13SelectedBizId || !candidates.some((c) => c.id === s13SelectedBizId)) {
+      s13SelectedBizId = initSorted[0]?.biz.id || "";
+    }
+
+    const viewTabsEl = document.getElementById("s13-view-tabs");
+    const panelCreateEl = document.getElementById("s13-panel-create");
+    const panelHistoryEl = document.getElementById("s13-panel-history");
+
+    const setActiveView = (viewName) => {
+      s13ActiveViewTab = viewName === "history" ? "history" : "create";
+      const isCreate = s13ActiveViewTab === "create";
+      document.getElementById("s13-tab-create")?.setAttribute("aria-selected", String(isCreate));
+      document.getElementById("s13-tab-history")?.setAttribute("aria-selected", String(!isCreate));
+      if (panelCreateEl) panelCreateEl.hidden = !isCreate;
+      if (panelHistoryEl) panelHistoryEl.hidden = isCreate;
+    };
+
+    if (viewTabsEl) {
+      setActiveView(s13ActiveViewTab);
+      const applyViewTab = (btn) => {
+        if (!btn) return;
+        setActiveView(btn.getAttribute("data-s13-view") || "create");
+      };
+      viewTabsEl.querySelectorAll('[role="tab"]').forEach((btn) => {
+        btn.onclick = () => applyViewTab(btn);
+      });
+      wireTablistKeyboard(viewTabsEl, applyViewTab);
+    }
+
+    const buildAutoPreviewHtml = (prop, sortedItems) => {
+      const top1 = prop?.topDemands?.[0];
+      const matched = sortedItems.filter(({ match }) => match.score >= 25);
+      const targetNames = matched.map(({ biz }) => `${biz.businessName}（${biz.preferredArea}）`);
+      return `
+        <div class="s13-auto-callout-title">自動オファー候補の登録内容（即時送信はされません）</div>
+        <ul class="s13-auto-callout-list">
+          <li><strong>対象条件：</strong>${escapeHtml(prop?.sourceArea || prop?.address || "")} ／ 賃料 ${formatRent(prop?.rent)}万円 ／ ${formatTsubo(prop?.areaTsubo)}坪 ／ 需要1位「${escapeHtml(top1?.label || "集計中")}」</li>
+          <li><strong>送信タイミング：</strong>登録時点では送信されません。条件に合致する候補（現在 <strong>${matched.length}社</strong>）を保存し、履歴タブから1社ずつ個別打診へ進めます。</li>
+          ${targetNames.length ? `<li><strong>現在の合致候補：</strong>${escapeHtml(targetNames.join("、"))}</li>` : ""}
+        </ul>
+      `;
+    };
+
+    const syncCreationKindUi = () => {
+      const isAuto = s13CreationKind === "AUTO";
+      const radioManual = document.getElementById("s13-kind-manual");
+      const radioAuto = document.getElementById("s13-kind-auto");
+      if (radioManual) radioManual.checked = !isAuto;
+      if (radioAuto) radioAuto.checked = isAuto;
+
+      if (bizSectionEl) {
+        bizSectionEl.hidden = isAuto;
+        bizSectionEl.disabled = isAuto;
+      }
+      if (bizErrorEl) bizErrorEl.hidden = true;
+      if (step3LegendEl) {
+        step3LegendEl.textContent = isAuto
+          ? "2. 優遇条件と候補登録用メッセージ"
+          : "3. 優遇条件とオファーメッセージ";
+      }
+      if (autoSummaryEl) {
+        autoSummaryEl.hidden = !isAuto;
+        if (isAuto) {
+          const prop = getActiveProp();
+          autoSummaryEl.innerHTML = buildAutoPreviewHtml(prop, getSortedCandidates(candidates, prop));
+        }
+      }
+      if (draftBtn) draftBtn.hidden = isAuto;
+      if (submitBtn) {
+        submitBtn.textContent = isAuto ? "自動オファー候補を登録する" : "確認してオファーを送信する";
+      }
+    };
+
+    const syncCandidateCardSelectionVisual = () => {
+      if (!candListEl) return;
+      const currentId = getSelectedBizId();
+      candListEl.querySelectorAll(".matching-candidate-card").forEach((card) => {
+        const input = card.querySelector('input[name="businessUserId"]');
+        const isSel = Boolean(input && input.value === currentId);
+        card.classList.toggle("is-selected", isSel);
+        const markEl = card.querySelector(".s13-cand-selected-mark");
+        if (markEl) markEl.textContent = isSel ? "選択中 ✓" : "";
+      });
+    };
 
     const renderPropSummaryAndCandidates = () => {
       const prop = getActiveProp();
       s13SelectedPropId = prop?.id || "";
       const summaryEl = document.getElementById("s13-prop-summary");
       const topDemands = prop?.topDemands || [];
-      const topIds = new Set(topDemands.slice(0, 3).map((d) => d.subcatId));
       const analyticsLink = document.getElementById("s13-link-analytics");
       if (analyticsLink && prop) {
         analyticsLink.href = propUrl("analytics.jsp", { id: prop.id });
@@ -621,74 +863,131 @@ window.MachirikuMatchingPages = (function () {
             <a href="${escapeHtml(propUrl("detail.jsp", { id: prop.id }))}">物件詳細を見る →</a>
           </div>
           <div class="matching-inline-summary-meta">
-            ${escapeHtml(prop.address)} ／ 賃料 ${formatRent(prop.rent)}万円・${prop.areaTsubo}坪 ／ 住民需要1位: <strong>${escapeHtml(top1 ? `${top1.label}（${top1.score}pt）` : "集計中")}</strong>
+            ${escapeHtml(prop.address)} ／ 賃料 ${formatRent(prop.rent)}万円・${formatTsubo(prop.areaTsubo)}坪 ／ 住民需要1位: <strong>${escapeHtml(top1 ? `${top1.label}（${top1.score}pt）` : "集計中")}</strong>
           </div>
         `;
       }
 
-      if (bizSelect) {
-        bizSelect.innerHTML = candidates.map((b) => {
-          const isMatch = (b.preferredIndustries || []).some((id) => topIds.has(id));
-          const genreNames = (b.preferredIndustries || []).map((id) => data.SUBCATS?.[id]?.name || id).join("・");
-          return `<option value="${escapeHtml(b.id)}" ${b.id === s13SelectedBizId ? "selected" : ""}>${escapeHtml(b.businessName)}（${escapeHtml(b.name)}） - ${escapeHtml(genreNames)}${isMatch ? " ★需要一致" : ""}</option>`;
-        }).join("");
+      const sorted = getSortedCandidates(candidates, prop);
+      if (s13CreationKind === "AUTO" && autoSummaryEl) {
+        autoSummaryEl.innerHTML = buildAutoPreviewHtml(prop, sorted);
       }
 
-      const candListEl = document.getElementById("s13-candidate-list");
       if (candListEl) {
-        candListEl.innerHTML = candidates.map((b) => {
-          const isSelected = b.id === (bizSelect?.value || s13SelectedBizId);
-          const isMatch = (b.preferredIndustries || []).some((id) => topIds.has(id));
-          const genres = (b.preferredIndustries || []).map((id) => data.SUBCATS?.[id]?.name || id);
+        const activeBizId = s13SelectedBizId || sorted[0]?.biz.id || "";
+        s13SelectedBizId = activeBizId;
+
+        candListEl.innerHTML = sorted.map(({ biz, match }) => {
+          const isSelected = biz.id === activeBizId;
+          const genres = (biz.preferredIndustries || []).map((id) => data.SUBCATS?.[id]?.name || id);
+          const radioId = `s13-cand-${biz.id}`;
+          const rentRangeText = formatRentRange(biz.preferredRentMin, biz.preferredRentMax);
+          const tsuboRangeText = formatTsuboRange(biz.preferredAreaTsuboMin, biz.preferredAreaTsuboMax);
           return `
-            <button type="button" class="matching-candidate-card${isSelected ? " is-selected" : ""}" data-s13-biz="${escapeHtml(b.id)}" aria-pressed="${String(isSelected)}">
+            <label class="matching-candidate-card${isSelected ? " is-selected" : ""}" for="${escapeHtml(radioId)}">
+              <input id="${escapeHtml(radioId)}" type="radio" name="businessUserId" value="${escapeHtml(biz.id)}" class="sr-only" required ${isSelected ? "checked" : ""}>
               <div class="matching-candidate-top">
-                <strong>${escapeHtml(b.businessName)}</strong>
-                ${isMatch ? '<span class="req-badge-ok">住民需要と一致</span>' : ""}
+                <strong>${escapeHtml(biz.businessName)}</strong>
+                <span class="s13-cand-selected-mark">${isSelected ? "選択中 ✓" : ""}</span>
               </div>
-              <div class="matching-candidate-rep">代表: ${escapeHtml(b.name)} ／ ${escapeHtml(b.preferredArea)}</div>
+              <div class="s13-match-badges">
+                ${match.badges.length
+                  ? match.badges.map((bd) => `<span class="s13-match-badge is-${escapeHtml(bd.kind)}">${escapeHtml(bd.label)}</span>`).join("")
+                  : '<span class="s13-match-badge is-neutral">条件要相談</span>'}
+              </div>
+              <div class="matching-candidate-rep">代表: ${escapeHtml(biz.name)} ／ 希望地域: ${escapeHtml(biz.preferredArea)}</div>
+              <div class="s13-cand-specs">希望賃料: ${escapeHtml(rentRangeText)} ／ 希望面積: ${escapeHtml(tsuboRangeText)}</div>
               <div class="matching-candidate-tags">
                 ${genres.map((g) => `<span class="qual-badge">${escapeHtml(g)}</span>`).join("")}
               </div>
-            </button>
+            </label>
           `;
         }).join("");
 
-        candListEl.onclick = (e) => {
-          const btn = e.target.closest("[data-s13-biz]");
-          if (!btn) return;
-          s13SelectedBizId = btn.getAttribute("data-s13-biz") || "";
-          if (bizSelect) bizSelect.value = s13SelectedBizId;
-          renderPropSummaryAndCandidates();
+        candListEl.onchange = (e) => {
+          const radio = e.target.closest('input[name="businessUserId"]');
+          if (!radio) return;
+          s13SelectedBizId = radio.value;
+          if (bizErrorEl) bizErrorEl.hidden = true;
+          syncCandidateCardSelectionVisual();
           renderBizPreview();
         };
       }
     };
 
     const renderBizPreview = () => {
-      const bizId = bizSelect?.value || s13SelectedBizId;
-      s13SelectedBizId = bizId;
-      const biz = candidates.find((b) => b.id === bizId) || candidates[0];
       const prop = getActiveProp();
       const previewEl = document.getElementById("s13-biz-preview-body");
-      if (!previewEl || !biz) return;
+      const previewHeadingEl = document.getElementById("s13-biz-preview-heading");
+      if (!previewEl) return;
 
+      if (s13CreationKind === "AUTO") {
+        if (previewHeadingEl) previewHeadingEl.textContent = "自動オファー候補の対象プレビュー";
+        const sorted = getSortedCandidates(candidates, prop);
+        const matched = sorted.filter(({ match }) => match.score >= 25);
+        previewEl.innerHTML = `
+          <div class="matching-match-callout">
+            「${escapeHtml(prop?.title || "")}」の条件（賃料 ${formatRent(prop?.rent)}万円・${formatTsubo(prop?.areaTsubo)}坪）に該当する登録事業主の候補一覧です。<strong>登録時点ではメッセージは送信されません。</strong>
+          </div>
+          ${matched.length ? `
+            <ul class="s13-auto-preview-list">
+              ${matched.map(({ biz, match }) => `
+                <li>
+                  <div class="s13-auto-preview-name">${escapeHtml(biz.businessName)}</div>
+                  <div class="s13-match-badges">
+                    ${match.badges.map((bd) => `<span class="s13-match-badge is-${escapeHtml(bd.kind)}">${escapeHtml(bd.label)}</span>`).join("")}
+                  </div>
+                  <div class="s13-auto-preview-meta">希望賃料: ${escapeHtml(formatRentRange(biz.preferredRentMin, biz.preferredRentMax))} ／ 希望面積: ${escapeHtml(formatTsuboRange(biz.preferredAreaTsuboMin, biz.preferredAreaTsuboMax))}</div>
+                </li>
+              `).join("")}
+            </ul>
+          ` : `<p class="sample-note">現在、条件スコアが高い登録事業主はいませんが、候補として予約保存できます。</p>`}
+        `;
+        return;
+      }
+
+      if (previewHeadingEl) previewHeadingEl.textContent = "選択中の事業主プロフィール";
+      const bizId = getSelectedBizId();
+      s13SelectedBizId = bizId;
+      const biz = candidates.find((b) => b.id === bizId) || getSortedCandidates(candidates, prop)[0]?.biz;
+      if (!biz) return;
+
+      const match = evaluateCandidateMatch(biz, prop);
       const genres = (biz.preferredIndustries || []).map((id) => data.SUBCATS?.[id]?.name || id);
-      const topIds = new Set((prop?.topDemands || []).slice(0, 3).map((d) => d.subcatId));
-      const matchedNames = (biz.preferredIndustries || [])
-        .filter((id) => topIds.has(id))
-        .map((id) => data.SUBCATS?.[id]?.name || id);
       const reviewText = biz.reviewCount ? `${biz.avgSatisfaction} / 5（${biz.reviewCount}件）` : "集計中（新規出店）";
+      const rentRangeText = formatRentRange(biz.preferredRentMin, biz.preferredRentMax);
+      const tsuboRangeText = formatTsuboRange(biz.preferredAreaTsuboMin, biz.preferredAreaTsuboMax);
+
+      const rentFitNote = match.rentFit === "ok"
+        ? '<span class="s13-match-badge is-budget">予算内</span>'
+        : (match.rentFit === "high"
+          ? '<span class="s13-match-badge is-warn">物件賃料は上限超過</span>'
+          : (match.rentFit === "low" ? '<span class="s13-match-badge is-neutral">物件賃料は下限未満</span>' : ""));
+      const tsuboFitNote = match.tsuboFit === "ok"
+        ? '<span class="s13-match-badge is-size">規模一致</span>'
+        : (match.tsuboFit === "large"
+          ? '<span class="s13-match-badge is-warn">物件は広め</span>'
+          : (match.tsuboFit === "small" ? '<span class="s13-match-badge is-warn">物件は狭め</span>' : ""));
+
+      const matchSummaryParts = [];
+      if (match.matchedGenres.length) {
+        matchSummaryParts.push(`上位需要「${match.matchedGenres.join("・")}」と希望業種が合致`);
+      }
+      if (match.areaMatched) {
+        matchSummaryParts.push("出店希望エリアが合致");
+      }
 
       previewEl.innerHTML = `
         <div class="matching-biz-head">
           <h3>${escapeHtml(biz.businessName)}</h3>
           <p class="matching-biz-rep">代表者: ${escapeHtml(biz.representativeName || biz.name)}（従業員 ${biz.employeeCount || 1}名）</p>
         </div>
-        ${matchedNames.length ? `<div class="matching-match-callout">この物件の上位需要「<strong>${escapeHtml(matchedNames.join("・"))}</strong>」と希望業種が合致しています。</div>` : ""}
+        ${matchSummaryParts.length ? `<div class="matching-match-callout">この物件と<strong>${escapeHtml(matchSummaryParts.join("・"))}</strong>しています。</div>` : ""}
         <dl class="matching-dl-compact">
           <div><dt>希望業種</dt><dd>${escapeHtml(genres.join(" / ") || "相談可")}</dd></div>
           <div><dt>出店希望地域</dt><dd>${escapeHtml(biz.preferredArea || "-")}</dd></div>
+          <div><dt>希望賃料（予算）</dt><dd class="s13-dl-with-badge"><span>${escapeHtml(rentRangeText)}</span>${rentFitNote}</dd></div>
+          <div><dt>希望面積（坪数）</dt><dd class="s13-dl-with-badge"><span>${escapeHtml(tsuboRangeText)}</span>${tsuboFitNote}</dd></div>
           <div><dt>業界・経営経験</dt><dd>${escapeHtml(biz.experienceYears || "-")}<br>${escapeHtml(biz.managementExperience || "")}</dd></div>
           <div><dt>来店アンケート評価</dt><dd>${escapeHtml(reviewText)}</dd></div>
         </dl>
@@ -717,35 +1016,41 @@ window.MachirikuMatchingPages = (function () {
     if (propSelect) {
       propSelect.onchange = () => {
         s13SelectedPropId = propSelect.value;
+        const sortedForProp = getSortedCandidates(candidates, getActiveProp());
+        s13SelectedBizId = sortedForProp[0]?.biz.id || "";
         renderPropSummaryAndCandidates();
+        syncCreationKindUi();
         renderBizPreview();
       };
     }
-    if (bizSelect) {
-      bizSelect.onchange = () => {
-        s13SelectedBizId = bizSelect.value;
-        renderPropSummaryAndCandidates();
+
+    form?.querySelectorAll('input[name="creationKind"]').forEach((r) => {
+      r.onchange = () => {
+        s13CreationKind = r.value === "AUTO" ? "AUTO" : "MANUAL";
+        syncCreationKindUi();
         renderBizPreview();
       };
-    }
+    });
 
     renderPropSummaryAndCandidates();
+    syncCreationKindUi();
     renderBizPreview();
 
-    const form = document.getElementById("s13-offer-form");
-    const msgEl = document.getElementById("s13-message");
     const validationCtrl = initAccessibleFormValidation(form, { announcerId: "s13-live-announcer" });
 
     // テンプレート挿入
     const insertTemplate = (kind) => {
       const prop = getActiveProp();
-      const biz = candidates.find((b) => b.id === (bizSelect?.value || s13SelectedBizId)) || candidates[0];
+      const biz = candidates.find((b) => b.id === getSelectedBizId()) || candidates[0];
       const top1 = prop?.topDemands?.[0]?.label || "貴店の業態";
+      const addressee = s13CreationKind === "AUTO"
+        ? "ご担当者様"
+        : `${biz?.businessName || ""} ${biz?.name || ""}様`;
       if (!msgEl) return;
       if (kind === "demand") {
-        msgEl.value = `${biz?.businessName || ""} ${biz?.name || ""}様\n\n「${prop?.title || ""}」の物件オーナーでございます。当物件の地域住民による需要投票で「${top1}」への要望が多く寄せられており、貴店のコンセプトに大変共感いたしました。賃料や初期条件も含めて前向きにご相談させていただきたく、ぜひ一度ご内覧または面談の機会をいただけますでしょうか。`;
+        msgEl.value = `${addressee}\n\n「${prop?.title || ""}」の物件オーナーでございます。当物件の地域住民による需要投票で「${top1}」への要望が多く寄せられており、貴店のコンセプトに大変共感いたしました。賃料や初期条件も含めて前向きにご相談させていただきたく、ぜひ一度ご内覧または面談の機会をいただけますでしょうか。`;
       } else {
-        msgEl.value = `${biz?.businessName || ""} ${biz?.name || ""}様\n\n「${prop?.title || ""}」（${prop?.condition || "居抜き・路面店舗"}）のご紹介でご連絡いたしました。既存の設備を活かして初期投資を抑えたご出店が可能です。フリーレントや内装工事期間のご相談にも柔軟に対応いたしますので、ぜひ現地をご覧いただければ幸いです。`;
+        msgEl.value = `${addressee}\n\n「${prop?.title || ""}」（${prop?.condition || "居抜き・路面店舗"}）のご紹介でご連絡いたしました。既存の設備を活かして初期投資を抑えたご出店が可能です。フリーレントや内装工事期間のご相談にも柔軟に対応いたしますので、ぜひ現地をご覧いただければ幸いです。`;
       }
       validationCtrl?.markTouched(msgEl);
       msgEl.focus();
@@ -758,17 +1063,21 @@ window.MachirikuMatchingPages = (function () {
 
     const clearEditMode = () => {
       s13EditingOfferId = "";
+      s13CreationKind = "MANUAL";
       const keepPropId = propSelect?.value || s13SelectedPropId;
-      const keepBizId = bizSelect?.value || s13SelectedBizId;
       if (form) form.reset();
       if (propSelect && keepPropId) propSelect.value = keepPropId;
-      if (bizSelect && keepBizId) bizSelect.value = keepBizId;
+      const sortedAfterReset = getSortedCandidates(candidates, getActiveProp());
+      s13SelectedBizId = sortedAfterReset[0]?.biz.id || "";
       const idInput = document.getElementById("s13-offer-id");
       if (idInput) idInput.value = "";
       const banner = document.getElementById("s13-edit-banner");
       if (banner) banner.hidden = true;
       if (msgEl) msgEl.value = "";
       form?.querySelectorAll('input[name="offerIncentive"]').forEach((cb) => { cb.checked = false; });
+      renderPropSummaryAndCandidates();
+      syncCreationKindUi();
+      renderBizPreview();
       validationCtrl?.resetAll();
     };
 
@@ -776,24 +1085,30 @@ window.MachirikuMatchingPages = (function () {
     if (cancelEditBtn) cancelEditBtn.onclick = clearEditMode;
 
     const collectOfferPayload = (offerStatus) => {
+      const prop = getActiveProp();
       const incentives = Array.from(form?.querySelectorAll('input[name="offerIncentive"]:checked') || []).map((cb) => cb.value);
-      const kindChecked = form?.querySelector('input[name="creationKind"]:checked');
+      const isAuto = s13CreationKind === "AUTO";
+      const top1 = prop?.topDemands?.[0]?.label || "集計中";
       return {
         id: s13EditingOfferId || undefined,
         propId: propSelect?.value || "",
-        businessUserId: bizSelect?.value || "",
-        creationKind: kindChecked ? kindChecked.value : "MANUAL",
+        businessUserId: isAuto ? "" : getSelectedBizId(),
+        creationKind: s13CreationKind,
+        isAutoRegistered: isAuto,
+        autoTargetSummary: isAuto
+          ? `${prop?.sourceArea || prop?.address || ""} ／ 賃料 ${formatRent(prop?.rent)}万円 ／ ${formatTsubo(prop?.areaTsubo)}坪 ／ 需要1位: ${top1}`
+          : "",
         incentives,
         message: msgEl ? msgEl.value.trim() : "",
-        offerStatus
+        offerStatus: isAuto ? "DRAFT" : offerStatus
       };
     };
 
-    const draftBtn = document.getElementById("s13-save-draft-btn");
     if (draftBtn) {
       draftBtn.onclick = () => {
         const payload = collectOfferPayload("DRAFT");
-        if (!payload.propId || !payload.businessUserId) {
+        if (!payload.propId || (payload.creationKind === "MANUAL" && !payload.businessUserId)) {
+          if (bizErrorEl && payload.creationKind === "MANUAL" && !payload.businessUserId) bizErrorEl.hidden = false;
           window.MachirikuApp?.showToast?.("提案物件と対象事業主を選択してください");
           return;
         }
@@ -806,6 +1121,14 @@ window.MachirikuMatchingPages = (function () {
     if (form) {
       form.onsubmit = (e) => {
         e.preventDefault();
+        const isAuto = s13CreationKind === "AUTO";
+        const selectedBiz = isAuto ? "" : getSelectedBizId();
+        if (!isAuto && !selectedBiz) {
+          if (bizErrorEl) bizErrorEl.hidden = false;
+          candListEl?.querySelector('input[name="businessUserId"]')?.focus();
+          window.MachirikuApp?.showToast?.("打診先の事業主を選択してください");
+          return;
+        }
         if (!form.checkValidity()) {
           const inv = validationCtrl?.focusFirstInvalid();
           if (inv) {
@@ -813,6 +1136,23 @@ window.MachirikuMatchingPages = (function () {
             validationCtrl?.announce(m);
             window.MachirikuApp?.showToast?.(m);
           }
+          return;
+        }
+        if (isAuto) {
+          const payload = collectOfferPayload("DRAFT");
+          const prop = store.getPropertyById(payload.propId);
+          openConfirmDialog({
+            id: "s13-auto-register-dialog",
+            title: "この物件を自動オファー候補として登録しますか？",
+            subtitle: `${prop?.title || ""}（${payload.autoTargetSummary}）`,
+            desc: "登録直後に事業主へ一斉送信はされません。候補として保存され、履歴一覧から条件の確認や個別打診へ進めます。",
+            confirmLabel: "候補として登録する",
+            onConfirm: () => {
+              store.saveOffer(payload);
+              clearEditMode();
+              window.MachirikuApp?.showToast?.("自動オファー候補として登録しました（即時送信は行われていません）");
+            }
+          });
           return;
         }
         const payload = collectOfferPayload("SENT");
@@ -833,29 +1173,22 @@ window.MachirikuMatchingPages = (function () {
       };
     }
 
-    // 送信済み・下書き一覧タブ＆描画
-    const tabsEl = document.getElementById("s13-status-tabs");
-    const applyStatusTab = (btn) => {
-      if (!btn) return;
-      s13StatusFilter = btn.getAttribute("data-offer-status") || "ALL";
-      tabsEl?.querySelectorAll('[role="tab"]').forEach((t) => {
-        t.setAttribute("aria-selected", String(t === btn));
+    // 送信済み・下書き一覧フィルター＆描画
+    const statusTabsEl = document.getElementById("s13-status-tabs");
+    const syncHistoryChipUi = () => {
+      statusTabsEl?.querySelectorAll("[data-offer-status]").forEach((btn) => {
+        const st = btn.getAttribute("data-offer-status") || "ALL";
+        btn.setAttribute("aria-pressed", String(st === s13StatusFilter));
       });
-      renderS13History();
     };
-
-    if (tabsEl) {
-      tabsEl.querySelectorAll('[role="tab"]').forEach((btn) => {
-        const st = btn.getAttribute("data-offer-status");
-        btn.setAttribute("aria-selected", String(st === s13StatusFilter));
-        btn.onclick = () => applyStatusTab(btn);
-      });
-      wireTablistKeyboard(tabsEl, applyStatusTab);
-    }
 
     const renderS13History = () => {
       const allOffers = store.getOffers();
-      const filtered = allOffers.filter((o) => s13StatusFilter === "ALL" || o.offerStatus === s13StatusFilter);
+      const filtered = allOffers.filter((o) => {
+        if (s13StatusFilter === "ALL") return true;
+        if (s13StatusFilter === "AUTO") return o.creationKind === "AUTO";
+        return o.offerStatus === s13StatusFilter;
+      });
       setText("s13-history-count", String(filtered.length));
       const emptyEl = document.getElementById("s13-history-empty");
       const listEl = document.getElementById("s13-history-list");
@@ -869,8 +1202,12 @@ window.MachirikuMatchingPages = (function () {
       if (emptyEl) emptyEl.hidden = true;
 
       listEl.innerHTML = filtered.map((o) => {
+        const isAutoEntry = o.creationKind === "AUTO" && !o.businessUserId;
         const kindLabel = o.creationKind === "AUTO" ? "自動オファー候補" : "個別オファー";
-        const dateLabel = o.sentAt ? `送信日時: ${o.sentAt}` : `作成日時: ${o.createdAt || ""}`;
+        const dateLabel = o.sentAt
+          ? `送信日時: ${formatDateTimeNoSec(o.sentAt)}`
+          : `作成日時: ${formatDateTimeNoSec(o.createdAt || "")}`;
+        const repSuffix = o.businessRepName ? ` <small>（${escapeHtml(o.businessRepName)}）</small>` : "";
         return `
           <article class="detail-card apply-item-card">
             <div class="apply-item-head">
@@ -880,25 +1217,31 @@ window.MachirikuMatchingPages = (function () {
                   <span class="qual-badge">${escapeHtml(kindLabel)}</span>
                   <span class="apply-item-date">${escapeHtml(dateLabel)}</span>
                 </div>
-                <h3 class="apply-item-title">${escapeHtml(o.businessName)} <small>（${escapeHtml(o.businessRepName || "")}）</small></h3>
+                <h3 class="apply-item-title">${escapeHtml(o.businessName)}${repSuffix}</h3>
                 <div class="apply-item-prop">
                   対象物件: <a href="${escapeHtml(propUrl("detail.jsp", { id: o.propId }))}">${escapeHtml(o.propTitle)}</a>
                 </div>
+                ${isAutoEntry && o.autoTargetSummary ? `
+                  <p class="s13-history-auto-summary">条件: ${escapeHtml(o.autoTargetSummary)}</p>
+                ` : ""}
                 ${(o.incentives || []).length ? `
                   <div class="apply-card-summary-row">
                     ${o.incentives.map((inc) => `<span class="apply-summary-pill">${escapeHtml(inc)}</span>`).join("")}
                   </div>
                 ` : ""}
                 <p class="matching-offer-excerpt">${escapeHtml(o.message || "（メッセージ未入力）")}</p>
-                ${o.respondedAt ? `<p class="apply-item-date">事業主回答日時: ${escapeHtml(o.respondedAt)}${o.responseNote ? `（${escapeHtml(o.responseNote)}）` : ""}</p>` : ""}
+                ${o.respondedAt ? `<p class="apply-item-date">事業主回答日時: ${escapeHtml(formatDateTimeNoSec(o.respondedAt))}${o.responseNote ? `（${escapeHtml(o.responseNote)}）` : ""}</p>` : ""}
               </div>
               <div class="matching-card-actions">
-                ${o.offerStatus === "DRAFT" ? `
+                ${isAutoEntry ? `
+                  <button type="button" class="btn-secondary btn-sm" data-s13-edit="${escapeHtml(o.id)}">条件を編集する</button>
+                  <button type="button" class="btn-primary btn-sm" data-s13-manual-from-auto="${escapeHtml(o.id)}">事業主を選んで個別打診</button>
+                ` : (o.offerStatus === "DRAFT" ? `
                   <button type="button" class="btn-secondary btn-sm" data-s13-edit="${escapeHtml(o.id)}">編集する</button>
                   <button type="button" class="btn-primary btn-sm" data-s13-send-now="${escapeHtml(o.id)}">今すぐ送信</button>
                 ` : `
                   <a class="btn-secondary btn-sm" href="${escapeHtml(propUrl("detail.jsp", { id: o.propId }))}">物件を見る</a>
-                `}
+                `)}
               </div>
             </div>
           </article>
@@ -912,11 +1255,9 @@ window.MachirikuMatchingPages = (function () {
           if (!target) return;
           s13EditingOfferId = target.id;
           s13SelectedPropId = target.propId;
-          s13SelectedBizId = target.businessUserId;
+          s13CreationKind = target.creationKind === "AUTO" ? "AUTO" : "MANUAL";
+          s13SelectedBizId = target.businessUserId || "";
           if (propSelect) propSelect.value = target.propId;
-          if (bizSelect) bizSelect.value = target.businessUserId;
-          const kindInput = form?.querySelector(`input[name="creationKind"][value="${target.creationKind || "MANUAL"}"]`);
-          if (kindInput) kindInput.checked = true;
           form?.querySelectorAll('input[name="offerIncentive"]').forEach((cb) => {
             cb.checked = (target.incentives || []).includes(cb.value);
           });
@@ -925,10 +1266,43 @@ window.MachirikuMatchingPages = (function () {
           if (idInput) idInput.value = target.id;
           const banner = document.getElementById("s13-edit-banner");
           if (banner) banner.hidden = false;
-          setText("s13-edit-banner-text", `下書き（${target.businessName}様宛）を編集中です`);
+          setText(
+            "s13-edit-banner-text",
+            s13CreationKind === "AUTO" && !target.businessUserId
+              ? `自動オファー候補（${target.propTitle}）を編集中です`
+              : `下書き（${target.businessName}様宛）を編集中です`
+          );
+          setActiveView("create");
           renderPropSummaryAndCandidates();
+          syncCreationKindUi();
           renderBizPreview();
           document.getElementById("s13-form-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+        const manualFromAutoBtn = e.target.closest("[data-s13-manual-from-auto]");
+        if (manualFromAutoBtn) {
+          const target = store.getOfferById(manualFromAutoBtn.getAttribute("data-s13-manual-from-auto"));
+          if (!target) return;
+          s13EditingOfferId = "";
+          s13SelectedPropId = target.propId;
+          s13CreationKind = "MANUAL";
+          if (propSelect) propSelect.value = target.propId;
+          const bestForProp = getSortedCandidates(candidates, getActiveProp());
+          s13SelectedBizId = bestForProp[0]?.biz.id || "";
+          form?.querySelectorAll('input[name="offerIncentive"]').forEach((cb) => {
+            cb.checked = (target.incentives || []).includes(cb.value);
+          });
+          if (msgEl) msgEl.value = target.message || "";
+          const idInput = document.getElementById("s13-offer-id");
+          if (idInput) idInput.value = "";
+          const banner = document.getElementById("s13-edit-banner");
+          if (banner) banner.hidden = false;
+          setText("s13-edit-banner-text", `自動候補（${target.propTitle}）の条件を引き継いで個別打診を作成中です`);
+          setActiveView("create");
+          renderPropSummaryAndCandidates();
+          syncCreationKindUi();
+          renderBizPreview();
+          document.getElementById("s13-biz-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
           return;
         }
         const sendBtn = e.target.closest("[data-s13-send-now]");
@@ -953,6 +1327,36 @@ window.MachirikuMatchingPages = (function () {
         }
       };
     };
+
+    if (statusTabsEl) {
+      syncHistoryChipUi();
+      statusTabsEl.querySelectorAll("[data-offer-status]").forEach((btn) => {
+        btn.onclick = () => {
+          s13StatusFilter = btn.getAttribute("data-offer-status") || "ALL";
+          syncHistoryChipUi();
+          renderS13History();
+        };
+      });
+    }
+
+    sectionEl.querySelectorAll("[data-s13-kpi-action]").forEach((btn) => {
+      btn.onclick = () => {
+        const action = btn.getAttribute("data-s13-kpi-action") || "";
+        if (action === "CANDIDATES") {
+          setActiveView("create");
+          const targetEl = s13CreationKind === "AUTO"
+            ? document.getElementById("s13-auto-mode-summary")
+            : document.getElementById("s13-biz-section");
+          targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+        s13StatusFilter = action;
+        syncHistoryChipUi();
+        renderS13History();
+        setActiveView("history");
+        document.getElementById("s13-view-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      };
+    });
 
     renderS13History();
   }

@@ -7922,7 +7922,7 @@ dialog.o01-confirm-dialog::backdrop {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
-  margin-top: 0.75rem;
+  margin-top: 0.55rem;
 }
 
 .matching-candidate-card {
@@ -7933,7 +7933,7 @@ dialog.o01-confirm-dialog::backdrop {
   text-align: left;
   padding: 0.85rem 0.95rem;
   min-height: 48px;
-  border: 1px solid var(--border-color);
+  border: 2px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-card);
   color: var(--text-main);
@@ -7941,6 +7941,7 @@ dialog.o01-confirm-dialog::backdrop {
   cursor: pointer;
   width: 100%;
   box-sizing: border-box;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .matching-candidate-card:hover {
@@ -7948,10 +7949,15 @@ dialog.o01-confirm-dialog::backdrop {
   background: var(--primary-50);
 }
 
+.matching-candidate-card:has(> input:checked),
 .matching-candidate-card.is-selected {
   border-color: var(--primary-700);
-  border-width: 2px;
   background: var(--primary-50);
+}
+
+.matching-candidate-card:has(> input:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .matching-candidate-top {
@@ -7964,9 +7970,69 @@ dialog.o01-confirm-dialog::backdrop {
   font-size: 0.92rem;
 }
 
+.s13-cand-selected-mark {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--primary-800);
+}
+
+.s13-match-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.s13-match-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.35;
+  border: 1px solid transparent;
+}
+
+.s13-match-badge.is-top {
+  background: var(--primary-700);
+  color: var(--text-inverse);
+}
+
+.s13-match-badge.is-good {
+  background: var(--primary-50);
+  color: var(--primary-800);
+  border-color: var(--primary-700);
+}
+
+.s13-match-badge.is-budget,
+.s13-match-badge.is-size {
+  background: var(--bg-subtle);
+  color: var(--primary-800);
+  border-color: var(--border-strong);
+}
+
+.s13-match-badge.is-warn {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+  border-color: var(--status-review-border);
+}
+
+.s13-match-badge.is-neutral {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border-color: var(--border-color);
+}
+
 .matching-candidate-rep {
   font-size: 0.8rem;
   color: var(--text-sub);
+  line-height: 1.4;
+}
+
+.s13-cand-specs {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-main);
   line-height: 1.4;
 }
 
@@ -7974,7 +8040,188 @@ dialog.o01-confirm-dialog::backdrop {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
-  margin-top: 0.2rem;
+  margin-top: 0.1rem;
+}
+
+/* S13: コンパクトKPI・表示タブ・送信方式案内 */
+.s13-view .page-header-banner {
+  margin-bottom: 0.55rem;
+}
+
+.s13-view .page-description {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+}
+
+.s13-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.65rem;
+}
+
+.s13-kpi-btn {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+  min-block-size: 48px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.1rem;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.s13-kpi-btn:hover {
+  border-color: var(--primary-700);
+  background: var(--primary-50);
+}
+
+.s13-kpi-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.s13-kpi-btn .metric-card-top {
+  font-size: 0.78rem;
+  color: var(--text-sub);
+  font-weight: 700;
+}
+
+.s13-kpi-btn .metric-card-val {
+  font-size: 1.3rem;
+  line-height: 1.15;
+  margin: 0;
+}
+
+.s13-kpi-btn .kpi-unit {
+  font-size: 0.78rem;
+}
+
+.s13-view-tabs {
+  margin-bottom: 0.85rem;
+}
+
+.s13-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  padding: 0.05rem 0.4rem;
+  margin-inline-start: 0.35rem;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.matching-tab-btn[aria-selected="true"] .s13-tab-count {
+  background: var(--primary-50);
+  border-color: var(--primary-700);
+  color: var(--primary-800);
+}
+
+.s13-kind-group .radio-inline-card > label {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.s13-kind-desc {
+  display: block;
+  font-weight: 400;
+  font-size: 0.78rem;
+  color: var(--text-sub);
+  line-height: 1.45;
+}
+
+.s13-auto-callout {
+  margin-top: 0.65rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--primary-50);
+  border: 1px solid var(--primary-100);
+  border-left: 3px solid var(--primary-700);
+  font-size: 0.84rem;
+  color: var(--text-main);
+}
+
+.s13-auto-callout-title {
+  font-weight: 800;
+  color: var(--primary-800);
+  margin-bottom: 0.35rem;
+}
+
+.s13-auto-callout-list {
+  margin: 0 0 0 1.1rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  line-height: 1.5;
+}
+
+.s13-candidate-sort-note {
+  margin: -0.35rem 0 0.45rem;
+}
+
+.s13-dl-with-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.s13-auto-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.s13-auto-preview-list li {
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.s13-auto-preview-name {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.s13-auto-preview-meta {
+  font-size: 0.78rem;
+  color: var(--text-sub);
+}
+
+.s13-history-in-tab {
+  margin-top: 0;
+}
+
+.s13-filter-chips {
+  margin-bottom: 0.9rem;
+}
+
+.s13-history-auto-summary {
+  margin: 0.25rem 0;
+  font-size: 0.82rem;
+  color: var(--primary-800);
+  font-weight: 600;
 }
 
 .matching-check-grid {
@@ -9463,6 +9710,38 @@ dialog.o01-confirm-dialog::backdrop {
   .matching-radio-grid-2,
   .b02-drawer-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .s13-view .s13-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+    margin-bottom: 0.55rem;
+  }
+
+  .s13-kpi-btn {
+    padding: 0.45rem 0.65rem;
+  }
+
+  .s13-kpi-btn .metric-card-val {
+    font-size: 1.18rem;
+  }
+
+  .s13-kind-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+  }
+
+  .s13-filter-chips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem;
+  }
+
+  .s13-filter-chips .s05-filter-chip {
+    min-height: 44px;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.82rem;
   }
 
   .b02-chat-col .o10-chat-thread {

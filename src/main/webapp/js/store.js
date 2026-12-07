@@ -673,25 +673,40 @@ window.MachirikuStore = (function() {
     if (!Array.isArray(state.offers)) state.offers = [];
     const prop = getPropertyById(offerData.propId);
     const bizList = data.OFFER_CANDIDATE_BUSINESSES || [];
-    const biz = bizList.find(b => b.id === offerData.businessUserId) || null;
+    const requestedBizId = String(offerData.businessUserId || "").trim();
+    const creationKind = offerData.creationKind === "AUTO" ? "AUTO" : "MANUAL";
+    const isUnassignedAuto = creationKind === "AUTO" && !requestedBizId;
+    const biz = requestedBizId ? (bizList.find(b => b.id === requestedBizId) || null) : null;
     const nowText = new Date().toLocaleString("ja-JP");
-    const status = ["DRAFT", "SENT", "ACCEPTED", "DECLINED"].includes(offerData.offerStatus)
+    const requestedStatus = ["DRAFT", "SENT", "ACCEPTED", "DECLINED"].includes(offerData.offerStatus)
       ? offerData.offerStatus
       : "SENT";
-    const creationKind = offerData.creationKind === "AUTO" ? "AUTO" : "MANUAL";
+    const status = isUnassignedAuto ? "DRAFT" : requestedStatus;
+    const isAutoRegistered = creationKind === "AUTO" && Boolean(offerData.isAutoRegistered);
+    const resolvedStatusLabel = isUnassignedAuto
+      ? (isAutoRegistered ? "自動候補（登録済み・未送信）" : "下書き（自動候補）")
+      : (OFFER_STATUS_LABELS[status] || status);
 
     const existing = offerData.id ? getOfferById(offerData.id) : null;
     if (existing) {
       existing.propId = offerData.propId || existing.propId;
       existing.propTitle = prop ? prop.title : (offerData.propTitle || existing.propTitle);
-      existing.businessUserId = offerData.businessUserId || existing.businessUserId;
-      existing.businessName = biz ? biz.businessName : (offerData.businessName || existing.businessName);
-      existing.businessRepName = biz ? biz.name : (offerData.businessRepName || existing.businessRepName);
+      if (isUnassignedAuto) {
+        existing.businessUserId = "";
+        existing.businessName = "条件一致事業主（自動候補）";
+        existing.businessRepName = "";
+      } else {
+        existing.businessUserId = requestedBizId || existing.businessUserId;
+        existing.businessName = biz ? biz.businessName : (offerData.businessName || existing.businessName);
+        existing.businessRepName = biz ? biz.name : (offerData.businessRepName || existing.businessRepName);
+      }
       existing.creationKind = creationKind;
+      existing.isAutoRegistered = isAutoRegistered;
+      existing.autoTargetSummary = String(offerData.autoTargetSummary ?? existing.autoTargetSummary ?? "").trim();
       existing.incentives = Array.isArray(offerData.incentives) ? [...offerData.incentives] : (existing.incentives || []);
       existing.message = String(offerData.message || "").trim();
       existing.offerStatus = status;
-      existing.statusLabel = OFFER_STATUS_LABELS[status] || status;
+      existing.statusLabel = resolvedStatusLabel;
       if (status === "SENT" && !existing.sentAt) {
         existing.sentAt = nowText;
       }
@@ -718,14 +733,18 @@ window.MachirikuStore = (function() {
       propTitle: prop ? prop.title : (offerData.propTitle || ""),
       ownerUserId: state.users?.owner?.id || "usr-owner-01",
       ownerName: state.users?.owner?.name || "物件オーナー",
-      businessUserId: offerData.businessUserId || "usr-biz-01",
-      businessName: biz ? biz.businessName : (offerData.businessName || "出店事業主"),
-      businessRepName: biz ? biz.name : (offerData.businessRepName || ""),
+      businessUserId: isUnassignedAuto ? "" : (requestedBizId || "usr-biz-01"),
+      businessName: isUnassignedAuto
+        ? "条件一致事業主（自動候補）"
+        : (biz ? biz.businessName : (offerData.businessName || "出店事業主")),
+      businessRepName: isUnassignedAuto ? "" : (biz ? biz.name : (offerData.businessRepName || "")),
       creationKind,
+      isAutoRegistered,
+      autoTargetSummary: String(offerData.autoTargetSummary || "").trim(),
       incentives: Array.isArray(offerData.incentives) ? [...offerData.incentives] : [],
       message: String(offerData.message || "").trim(),
       offerStatus: status,
-      statusLabel: OFFER_STATUS_LABELS[status] || status,
+      statusLabel: resolvedStatusLabel,
       sentAt: status === "SENT" ? nowText : null,
       respondedAt: null,
       responseNote: "",
@@ -753,6 +772,7 @@ window.MachirikuStore = (function() {
     const offer = getOfferById(offerId);
     if (!offer) return null;
     if (!["DRAFT", "SENT", "ACCEPTED", "DECLINED"].includes(nextStatus)) return null;
+    if (nextStatus === "SENT" && offer.creationKind === "AUTO" && !offer.businessUserId) return null;
     const nowText = new Date().toLocaleString("ja-JP");
     offer.offerStatus = nextStatus;
     offer.statusLabel = OFFER_STATUS_LABELS[nextStatus] || nextStatus;
