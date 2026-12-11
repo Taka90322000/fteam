@@ -143,6 +143,16 @@ window.MachirikuStore = (function() {
       if (!Array.isArray(saved.offers)) saved.offers = [];
       if (!Array.isArray(saved.tenancies)) saved.tenancies = [];
       if (!Array.isArray(saved.openingPlans)) saved.openingPlans = [];
+      if (saved.surveys.length === 0 && initial.surveys.length > 0) {
+        saved.surveys = JSON.parse(JSON.stringify(initial.surveys));
+      } else {
+        saved.surveys = saved.surveys.map(s => normalizeSurveyRecord(s));
+      }
+      for (const initCpn of initial.coupons) {
+        if (!saved.coupons.some(c => c.id === initCpn.id)) {
+          saved.coupons.push(JSON.parse(JSON.stringify(initCpn)));
+        }
+      }
       return { ...initial, ...saved, currentRole, currentUser: saved.users[currentRole], filters: loadedFilters };
     } catch (_) {
       // Damaged or unavailable local storage must never prevent previewing a screen.
@@ -1253,86 +1263,528 @@ window.MachirikuStore = (function() {
     });
   }
 
-  // 来店アンケート作成 (S23)
+  // =========================================================================
+  // 来店アンケート管理・回答・集計 (surveys 5テーブル制約準拠)
+  // =========================================================================
+  const SURVEY_STATUS_LABELS = {
+    DRAFT: "下書き",
+    OPEN: "公開中",
+    CLOSED: "受付終了"
+  };
+
+  function toSurveyStatus(raw) {
+    const upper = String(raw?.surveyStatus || "").toUpperCase();
+    if (upper === "DRAFT" || upper === "OPEN" || upper === "CLOSED") return upper;
+    const legacy = String(raw?.status || "").toLowerCase();
+    if (legacy === "published" || legacy === "open") return "OPEN";
+    if (legacy === "closed") return "CLOSED";
+    return "DRAFT";
+  }
+
+  function toLegacySurveyStatus(surveyStatus) {
+    if (surveyStatus === "OPEN") return "published";
+    if (surveyStatus === "CLOSED") return "closed";
+    return "draft";
+  }
+
+  function normalizeSurveyRecord(raw) {
+    if (!raw || typeof raw !== "object") return raw;
+    const surveyKind = raw.surveyKind === "TEMPLATE" ? "TEMPLATE" : "POST_VISIT";
+    const surveyStatus = surveyKind === "TEMPLATE" ? "DRAFT" : toSurveyStatus(raw);
+    const questions = Array.isArray(raw.questions)
+      ? raw.questions
+          .filter(q => q && q.id !== "q1" && q.type !== "rating")
+          .slice(0, 9)
+          .map((q, idx) => {
+            const kind = (q.answerKind === "TEXT" || q.type === "text") ? "TEXT" : "SINGLE";
+            const options = kind === "SINGLE" && Array.isArray(q.options)
+              ? q.options.slice(0, 8).map((opt, oIdx) => ({
+                  id: String(opt?.id || `opt-${idx + 2}-${oIdx + 1}`),
+                  optionText: String(opt?.optionText ?? opt?.text ?? opt ?? "").trim(),
+                  displayOrder: oIdx + 1
+                })).filter(opt => opt.optionText)
+              : [];
+            return {
+              id: String(q.id || `q-${idx + 2}`),
+              questionNo: idx + 2,
+              questionText: String(q.questionText ?? q.text ?? "").trim(),
+              text: String(q.questionText ?? q.text ?? "").trim(),
+              answerKind: kind,
+              isRequired: kind === "TEXT" ? false : Boolean(q.isRequired ?? q.required),
+              options
+            };
+          })
+      : [];
+    const responses = Array.isArray(raw.responses) ? raw.responses : [];
+    const count = responses.length;
+    const ratingAvg = count > 0
+      ? Math.round((responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / count) * 10) / 10
+      : 0;
+    const title = String(raw.title ?? raw.surveyTitle ?? "").trim();
+    return {
+      ...raw,
+      tenancyId: surveyKind === "POST_VISIT" ? (raw.tenancyId || (raw.propId ? `ten-virtual-${raw.propId}` : "ten-virtual-default")) : null,
+      industryTypeId: surveyKind === "TEMPLATE" ? (raw.industryTypeId || null) : null,
+      title,
+      surveyTitle: title,
+      description: String(raw.description ?? "").trim(),
+      surveyKind,
+      sourceTemplateId: raw.sourceTemplateId || null,
+      surveyStatus,
+      status: toLegacySurveyStatus(surveyStatus),
+      statusLabel: SURVEY_STATUS_LABELS[surveyStatus],
+      qrToken: raw.qrToken || null,
+      qrTokenHash: raw.qrTokenHash || null,
+      startsAt: raw.startsAt || null,
+      endsAt: raw.endsAt || null,
+      rewardCouponId: raw.rewardCouponId || null,
+      questions,
+      responses,
+      responseCount: count,
+      ratingAvg
+    };
+  }
+
+  function generateHexToken(byteLen) {
+    const bytes = new Uint8Array(byteLen);
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < byteLen; i += 1) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function validateSurveyPayload(payload) {
+    const src = payload || {};
+    const surveyKind = src.surveyKind === "TEMPLATE" ? "TEMPLATE" : "POST_VISIT";
+    const tenancyId = src.tenancyId ? String(src.tenancyId).trim() : null;
+    const industryTypeId = src.industryTypeId ? String(src.industryTypeId).trim() : null;
+
+    if (surveyKind === "POST_VISIT" && !tenancyId) {
+      return { valid: false, message: "対象店舗（出店情報）を選択してください。" };
+    }
+    if (surveyKind === "TEMPLATE" && !industryTypeId) {
+      return { valid: false, message: "テンプレートの業種小分類が指定されていません。" };
+    }
+
+    const title = String(src.title ?? src.surveyTitle ?? "").trim();
+    if (!title) {
+      return { valid: false, message: "アンケートタイトルを入力してください。" };
+    }
+    if (title.length > 200) {
+      return { valid: false, message: "アンケートタイトルは200文字以内で入力してください。" };
+    }
+
+    const description = String(src.description ?? "").trim();
+    if (description.length > 500) {
+      return { valid: false, message: "案内文は500文字以内で入力してください。" };
+    }
+
+    const rawQuestions = Array.isArray(src.questions) ? src.questions : [];
+    if (rawQuestions.length > 9) {
+      return { valid: false, message: "独自設問は満足度（Q1）を除き最大9問まで設定できます。" };
+    }
+
+    const normalizedQuestions = [];
+    for (let i = 0; i < rawQuestions.length; i += 1) {
+      const q = rawQuestions[i] || {};
+      const qNo = i + 2;
+      const questionText = String(q.questionText ?? q.text ?? "").trim();
+      if (!questionText) {
+        return { valid: false, message: `Q${qNo}の質問文を入力してください。` };
+      }
+      if (questionText.length > 300) {
+        return { valid: false, message: `Q${qNo}の質問文は300文字以内で入力してください。` };
+      }
+      const answerKind = q.answerKind === "TEXT" ? "TEXT" : (q.answerKind === "SINGLE" ? "SINGLE" : "");
+      if (!answerKind) {
+        return { valid: false, message: `Q${qNo}の回答形式が不正です。` };
+      }
+      const isRequired = answerKind === "TEXT" ? false : Boolean(q.isRequired);
+
+      let normalizedOptions = [];
+      if (answerKind === "SINGLE") {
+        const rawOpts = Array.isArray(q.options) ? q.options : [];
+        if (rawOpts.length < 2 || rawOpts.length > 8) {
+          return { valid: false, message: `Q${qNo}（単一選択式）の選択肢は2〜8個で設定してください。` };
+        }
+        const seenTexts = new Set();
+        for (let j = 0; j < rawOpts.length; j += 1) {
+          const optRaw = rawOpts[j];
+          const optText = String(typeof optRaw === "string" ? optRaw : (optRaw?.optionText ?? optRaw?.text ?? "")).trim();
+          if (!optText) {
+            return { valid: false, message: `Q${qNo}の選択肢${j + 1}を入力してください。` };
+          }
+          if (optText.length > 200) {
+            return { valid: false, message: `Q${qNo}の選択肢は200文字以内で入力してください。` };
+          }
+          if (seenTexts.has(optText)) {
+            return { valid: false, message: `Q${qNo}の選択肢「${optText}」が重複しています。` };
+          }
+          seenTexts.add(optText);
+          normalizedOptions.push({
+            id: String((typeof optRaw === "object" && optRaw?.id) || `opt-${Date.now()}-${qNo}-${j + 1}`),
+            optionText: optText,
+            displayOrder: j + 1
+          });
+        }
+      }
+
+      normalizedQuestions.push({
+        id: String(q.id || `q-${Date.now()}-${qNo}`),
+        questionNo: qNo,
+        questionText,
+        text: questionText,
+        answerKind,
+        isRequired,
+        options: normalizedOptions
+      });
+    }
+
+    const startsAt = src.startsAt ? String(src.startsAt).trim() : null;
+    const endsAt = src.endsAt ? String(src.endsAt).trim() : null;
+    if (endsAt) {
+      const endMs = Date.parse(endsAt);
+      if (!Number.isFinite(endMs)) {
+        return { valid: false, message: "公開終了日時の形式が正しくありません。" };
+      }
+      if (startsAt) {
+        const startMs = Date.parse(startsAt);
+        if (Number.isFinite(startMs) && endMs <= startMs) {
+          return { valid: false, message: "公開終了日時は公開開始日時より後の日時を指定してください。" };
+        }
+      }
+    }
+
+    return {
+      valid: true,
+      normalized: {
+        tenancyId: surveyKind === "POST_VISIT" ? tenancyId : null,
+        industryTypeId: surveyKind === "TEMPLATE" ? industryTypeId : null,
+        propId: src.propId ? String(src.propId).trim() : "",
+        storeName: String(src.storeName || "").trim(),
+        title,
+        surveyTitle: title,
+        description,
+        surveyKind,
+        sourceTemplateId: src.sourceTemplateId ? String(src.sourceTemplateId).trim() : null,
+        rewardCouponId: src.rewardCouponId ? String(src.rewardCouponId).trim() : null,
+        endsAt,
+        questions: normalizedQuestions
+      }
+    };
+  }
+
+  function getPostVisitSurveys() {
+    return (state.surveys || []).filter(s => (s.surveyKind || "POST_VISIT") === "POST_VISIT");
+  }
+
+  function getSurveyTemplates(industryTypeId) {
+    const list = Array.isArray(data.SURVEY_TEMPLATES) ? data.SURVEY_TEMPLATES : [];
+    const cloned = JSON.parse(JSON.stringify(list));
+    if (!industryTypeId) return cloned;
+    return cloned.sort((a, b) => (a.industryTypeId === industryTypeId ? -1 : (b.industryTypeId === industryTypeId ? 1 : 0)));
+  }
+
+  function syncBusinessSurveyStats() {
+    const bizUser = state.users?.business;
+    if (!bizUser) return;
+    const surveys = getPostVisitSurveys();
+    bizUser.activeSurveys = surveys.map(s => s.id);
+    const totalCount = surveys.reduce((sum, s) => sum + (Number(s.responseCount) || 0), 0);
+    const weightedSum = surveys.reduce((sum, s) => sum + (Number(s.ratingAvg) || 0) * (Number(s.responseCount) || 0), 0);
+    bizUser.reviewCount = totalCount;
+    bizUser.avgSatisfaction = totalCount > 0 ? Math.round((weightedSum / totalCount) * 10) / 10 : 0;
+  }
+
+  // 来店アンケート作成 (B05 / 初期状態は必ず DRAFT)
   function createSurvey(surveyData) {
+    const check = validateSurveyPayload({ ...surveyData, surveyKind: "POST_VISIT" });
+    if (!check.valid) return { success: false, message: check.message };
+
+    const nowIso = new Date().toISOString();
     const newSurvey = {
       id: "srv-" + Date.now(),
-      propId: surveyData.propId,
-      storeName: surveyData.storeName,
-      title: surveyData.title,
-      description: surveyData.description,
-      status: "published",
-      statusLabel: "回答受付中",
+      ...check.normalized,
+      surveyStatus: "DRAFT",
+      status: "draft",
+      statusLabel: SURVEY_STATUS_LABELS.DRAFT,
+      qrToken: null,
+      qrTokenHash: null,
+      startsAt: null,
       ratingAvg: 0,
       responseCount: 0,
-      createdAt: new Date().toISOString().slice(0, 10),
-      rewardCouponId: surveyData.rewardCouponId || null,
-      questions: surveyData.questions,
-      responses: []
+      responses: [],
+      createdAt: nowIso,
+      updatedAt: nowIso
     };
 
     state.surveys.unshift(newSurvey);
-    const businessUser = state.users.business;
-    if (!businessUser.activeSurveys) businessUser.activeSurveys = [];
-    businessUser.activeSurveys.push(newSurvey.id);
+    syncBusinessSurveyStats();
     notify();
-    return newSurvey;
+    return { success: true, survey: newSurvey };
   }
 
-  // 来店アンケート回答送信 (S26)
-  function submitSurveyResponse(surveyId, responseData) {
-    const srv = state.surveys.find(s => s.id === surveyId);
-    if (!srv) return { success: false, message: "アンケートが見つかりません" };
+  // 来店アンケート更新 (B05 / DRAFT の間だけ編集可)
+  function updateSurvey(surveyId, surveyData) {
+    const srv = getSurveyById(surveyId);
+    if (!srv) return { success: false, message: "対象のアンケートが見つかりません。" };
+    if (srv.surveyStatus !== "DRAFT") {
+      return { success: false, code: "LOCKED", message: "公開後または受付終了済みのアンケートは編集できません。" };
+    }
 
-    const rating = Number(responseData.rating) || 5;
+    const check = validateSurveyPayload({ ...surveyData, surveyKind: srv.surveyKind || "POST_VISIT" });
+    if (!check.valid) return { success: false, message: check.message };
+
+    Object.assign(srv, check.normalized, {
+      updatedAt: new Date().toISOString()
+    });
+    syncBusinessSurveyStats();
+    notify();
+    return { success: true, survey: srv };
+  }
+
+  // アンケート公開確定 (S24 / DRAFT -> OPEN, QRトークン・startsAt発行)
+  function publishSurvey(surveyId, options = {}) {
+    const srv = getSurveyById(surveyId);
+    if (!srv) return { success: false, message: "対象のアンケートが見つかりません。" };
+    if (srv.surveyKind === "TEMPLATE") {
+      return { success: false, message: "テンプレートは直接公開できません。" };
+    }
+    if (srv.surveyStatus !== "DRAFT") {
+      return { success: false, code: "INVALID_STATUS", message: "下書き状態のアンケートのみ公開できます。" };
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextEndsAt = options.endsAt !== undefined ? (String(options.endsAt || "").trim() || null) : srv.endsAt;
+    const nextCouponId = options.rewardCouponId !== undefined ? (String(options.rewardCouponId || "").trim() || null) : srv.rewardCouponId;
+
+    const check = validateSurveyPayload({
+      ...srv,
+      startsAt: nowIso,
+      endsAt: nextEndsAt,
+      rewardCouponId: nextCouponId
+    });
+    if (!check.valid) return { success: false, message: check.message };
+
+    let qrToken = generateHexToken(16);
+    let qrTokenHash = generateHexToken(32);
+    const existingHashes = new Set((state.surveys || []).map(s => s.qrTokenHash).filter(Boolean));
+    while (existingHashes.has(qrTokenHash)) {
+      qrToken = generateHexToken(16);
+      qrTokenHash = generateHexToken(32);
+    }
+
+    srv.endsAt = nextEndsAt;
+    srv.rewardCouponId = nextCouponId;
+    srv.startsAt = nowIso;
+    srv.qrToken = qrToken;
+    srv.qrTokenHash = qrTokenHash;
+    srv.surveyStatus = "OPEN";
+    srv.status = "published";
+    srv.statusLabel = SURVEY_STATUS_LABELS.OPEN;
+    srv.updatedAt = nowIso;
+
+    syncBusinessSurveyStats();
+    notify();
+    return { success: true, survey: srv };
+  }
+
+  // アンケート受付終了 (B04 / B07 / OPEN -> CLOSED)
+  function closeSurvey(surveyId) {
+    const srv = getSurveyById(surveyId);
+    if (!srv) return { success: false, message: "対象のアンケートが見つかりません。" };
+    if (srv.surveyStatus !== "OPEN") {
+      return { success: false, code: "INVALID_STATUS", message: "公開中のアンケートのみ受付終了にできます。" };
+    }
+
+    const nowIso = new Date().toISOString();
+    srv.surveyStatus = "CLOSED";
+    srv.status = "closed";
+    srv.statusLabel = SURVEY_STATUS_LABELS.CLOSED;
+    srv.updatedAt = nowIso;
+    if (!srv.endsAt) srv.endsAt = nowIso;
+
+    notify();
+    return { success: true, survey: srv };
+  }
+
+  function getActiveResidentUserId() {
+    if (state.currentUser?.role === "resident" && state.currentUser?.userId != null) {
+      return String(state.currentUser.userId);
+    }
+    return String(state.users?.resident?.id || "usr-res-01");
+  }
+
+  function hasAnsweredSurvey(surveyId) {
+    if (!surveyId) return false;
+    const srv = getSurveyById(surveyId);
+    const residentUserId = getActiveResidentUserId();
+    if (Array.isArray(state.currentUser?.answeredSurveys) && state.currentUser.answeredSurveys.includes(surveyId)) {
+      return true;
+    }
+    if (Array.isArray(state.users?.resident?.answeredSurveys) && state.users.resident.answeredSurveys.includes(surveyId)) {
+      return true;
+    }
+    return Boolean(srv && Array.isArray(srv.responses) && srv.responses.some(r => String(r.residentUserId) === residentUserId));
+  }
+
+  function extractMunicipalitySnapshot(user) {
+    const candidates = [
+      user?.municipality,
+      user?.livingArea,
+      user?.locations?.[0]?.address
+    ];
+    for (const raw of candidates) {
+      let text = String(raw || "").trim();
+      if (!text) continue;
+      text = text.replace(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/, "").trim();
+      const m = text.match(/^([^\d０-９\s]+?[市区町村])/);
+      const result = (m ? m[1] : text.split(/[\s\d０-９]/)[0] || "").trim();
+      if (result) return result.slice(0, 50);
+    }
+    return null;
+  }
+
+  // 来店アンケート回答送信 (R03 / 1アカウント1回答・公開状態・排他制約・属性スナップショット)
+  function submitSurveyResponse(surveyId, responseData) {
+    const srv = getSurveyById(surveyId);
+    if (!srv || srv.surveyKind !== "POST_VISIT") {
+      return { success: false, code: "NOT_FOUND", message: "アンケートが見つかりません。" };
+    }
+    if (srv.surveyStatus !== "OPEN") {
+      return {
+        success: false,
+        code: "NOT_OPEN",
+        message: srv.surveyStatus === "DRAFT"
+          ? "このアンケートは公開準備中のため回答できません。"
+          : "このアンケートの回答受付は終了しました。"
+      };
+    }
+    if (srv.endsAt && Date.now() > Date.parse(srv.endsAt)) {
+      return { success: false, code: "EXPIRED", message: "このアンケートの回答受付期間が終了しました。" };
+    }
+    const providedToken = responseData?.token != null ? String(responseData.token).trim() : "";
+    if (providedToken && srv.qrToken && providedToken !== srv.qrToken) {
+      return { success: false, code: "INVALID_TOKEN", message: "QRコードのトークンが無効です。店頭の最新QRコードをお読み取りください。" };
+    }
+    if (hasAnsweredSurvey(surveyId)) {
+      return { success: false, code: "ALREADY_ANSWERED", message: "このアンケートには既に回答済みです（1アカウントにつき1回まで）。" };
+    }
+
+    const rating = Number(responseData?.rating);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return { success: false, code: "INVALID_RATING", message: "総合満足度（1〜5段階の星評価）を選択してください。" };
+    }
+
+    const rawAnswers = responseData?.answers && typeof responseData.answers === "object" ? responseData.answers : {};
+    const answerRecords = [];
+    for (const q of (srv.questions || [])) {
+      const rawVal = rawAnswers[q.id];
+      if (q.answerKind === "SINGLE") {
+        const selectedOptId = rawVal != null ? String(rawVal).trim() : "";
+        if (!selectedOptId) {
+          if (q.isRequired) {
+            return { success: false, code: "REQUIRED_MISSING", questionId: q.id, message: `Q${q.questionNo}の選択肢をお選びください。` };
+          }
+          continue;
+        }
+        const matchedOpt = (q.options || []).find(o => o.id === selectedOptId);
+        if (!matchedOpt) {
+          return { success: false, code: "INVALID_OPTION", questionId: q.id, message: `Q${q.questionNo}の選択内容が不正です。` };
+        }
+        answerRecords.push({
+          questionId: q.id,
+          surveyId: srv.id,
+          optionId: matchedOpt.id,
+          textAnswer: null
+        });
+      } else {
+        const text = rawVal != null ? String(rawVal).trim() : "";
+        if (text.length > 1000) {
+          return { success: false, code: "TEXT_TOO_LONG", questionId: q.id, message: `Q${q.questionNo}の自由記述は1000文字以内で入力してください。` };
+        }
+        if (text) {
+          answerRecords.push({
+            questionId: q.id,
+            surveyId: srv.id,
+            optionId: null,
+            textAnswer: text
+          });
+        }
+      }
+    }
+
+    const residentProfile = state.currentUser?.role === "resident" ? state.currentUser : (state.users?.resident || {});
+    const rawAge = String(residentProfile.ageGroup || "").trim();
+    const rawGender = String(residentProfile.gender || "").trim();
+    const ageGroupSnapshot = ["10代", "20代", "30代", "40代", "50代", "60代以上"].includes(rawAge) ? rawAge : null;
+    const genderSnapshot = ["男性", "女性", "その他"].includes(rawGender) ? rawGender : null;
+    const municipalitySnapshot = extractMunicipalitySnapshot(residentProfile);
+
     const newResponse = {
-      rating: rating,
-      q2: responseData.q2 || "",
-      q3: Number(responseData.q3) || rating,
-      comment: responseData.comment || "",
-      age: responseData.age || "30代",
-      gender: responseData.gender || "回答なし",
-      area: responseData.area || "宇都宮市",
-      date: "本日"
+      id: "resp-" + Date.now(),
+      surveyId: srv.id,
+      residentUserId: getActiveResidentUserId(),
+      rating,
+      ageGroupSnapshot,
+      genderSnapshot,
+      municipalitySnapshot,
+      respondedAt: new Date().toISOString(),
+      answers: answerRecords
     };
 
     srv.responses.unshift(newResponse);
     srv.responseCount = srv.responses.length;
-    
-    // 平均満足度を再計算
-    const totalRating = srv.responses.reduce((sum, r) => sum + r.rating, 0);
+    const totalRating = srv.responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0);
     srv.ratingAvg = Math.round((totalRating / srv.responses.length) * 10) / 10;
+    syncBusinessSurveyStats();
 
-    // 事業主プロフィールの平均評価を連動更新 (S32)
-    const bizUser = state.users.business;
-    bizUser.avgSatisfaction = srv.ratingAvg;
-    bizUser.reviewCount = (bizUser.reviewCount || 0) + 1;
+    // 回答済み記録（1アカウント1回答）
+    const targetUsers = [state.currentUser, state.users?.resident].filter(Boolean);
+    targetUsers.forEach(u => {
+      if (!Array.isArray(u.answeredSurveys)) u.answeredSurveys = [];
+      if (!u.answeredSurveys.includes(surveyId)) u.answeredSurveys.push(surveyId);
+    });
 
-    // 回答者（田中）にアンケートクーポンを付与 (S30)
-    const reward = state.coupons.find(c => c.id === srv.rewardCouponId);
+    // お礼クーポン付与
+    const reward = srv.rewardCouponId ? state.coupons.find(c => c.id === srv.rewardCouponId) : null;
     if (reward) {
-      if (!state.currentUser.receivedCoupons) state.currentUser.receivedCoupons = [];
-      if (!state.currentUser.receivedCoupons.includes(srv.rewardCouponId)) {
-        state.currentUser.receivedCoupons.push(srv.rewardCouponId);
+      let newlyGranted = false;
+      targetUsers.forEach(u => {
+        if (!Array.isArray(u.receivedCoupons)) u.receivedCoupons = [];
+        if (!u.receivedCoupons.includes(reward.id)) {
+          u.receivedCoupons.push(reward.id);
+          newlyGranted = true;
+        }
+      });
+      if (newlyGranted) {
+        reward.issuedCount = (Number(reward.issuedCount) || 0) + 1;
       }
     }
 
-    if (!state.currentUser.answeredSurveys) state.currentUser.answeredSurveys = [];
-    state.currentUser.answeredSurveys.push(surveyId);
-
-    // 完了通知
     state.notifications.unshift({
       id: "notif-" + Date.now(),
-      type: reward ? 'coupon' : 'survey',
-      title: 'アンケートへのご回答ありがとうございました',
-      body: reward ? `『${srv.storeName}』で使える${reward.discountValue}クーポンを獲得しました。` : `『${srv.storeName}』への回答を受け付けました。`,
+      type: reward ? "coupon" : "survey",
+      title: "アンケートへのご回答ありがとうございました",
+      body: reward
+        ? `『${srv.storeName}』で使える「${reward.discountValue}」クーポンを獲得しました。`
+        : `『${srv.storeName}』へのご回答を受け付けました。`,
       date: "たった今",
-      linkScreen: reward ? 's30' : 's26',
+      linkScreen: reward ? "s30" : "s26",
       isRead: false
     });
 
     notify();
-    return { success: true, rewardCouponId: reward?.id || null, newAvgRating: srv.ratingAvg };
+    return {
+      success: true,
+      response: newResponse,
+      rewardCouponId: reward?.id || null,
+      newAvgRating: srv.ratingAvg
+    };
   }
 
   // クーポン作成 (S29)
@@ -1734,7 +2186,14 @@ window.MachirikuStore = (function() {
     saveOpeningPlan,
     updateOpeningPlanPublication,
     publishStorePlan,
+    validateSurveyPayload,
+    getPostVisitSurveys,
+    getSurveyTemplates,
     createSurvey,
+    updateSurvey,
+    publishSurvey,
+    closeSurvey,
+    hasAnsweredSurvey,
     submitSurveyResponse,
     createCoupon,
     redeemCoupon,

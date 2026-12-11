@@ -36,7 +36,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261125_matching_v2";
+    assetVersion = "20261211_survey_v1";
   }
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 %>

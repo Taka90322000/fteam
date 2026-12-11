@@ -2344,6 +2344,8 @@ window.MACHIRIKU_DATA = (function() {
       email: "tanaka.ichiro@example.com",
       phone: "090-1234-5678",
       livingArea: "宇都宮市江野町",
+      ageGroup: "30代",
+      gender: "女性",
       livingDistanceKm: 0.4,
       locations: [
         { id: "loc-home", label: "自宅", address: "栃木県宇都宮市江野町5丁目付近", lat: 36.5608, lng: 139.8825 },
@@ -2372,10 +2374,10 @@ window.MACHIRIKU_DATA = (function() {
         { name: "防火管理者（甲種）", number: "宇消第1044号", verified: true }
       ],
       story: "栃木県日光市出身。都内のスペシャルティコーヒー専門店やイタリアンバルで12年修行を積み、地元栃木の魅力を食と空間で発信したいとUターンしました。単なる飲食店にとどまらず、地域の生産者と街の人々が日常的に交差する『サードプレイス』を創出することを目指しています。",
-      avgSatisfaction: 0,
-      reviewCount: 0,
-      activeSurveys: [],
-      activeCoupons: []
+      avgSatisfaction: 4.5,
+      reviewCount: 4,
+      activeSurveys: ["srv-init-01", "srv-init-02"],
+      activeCoupons: ["cpn-survey-01"]
     },
     owner: {
       id: "usr-owner-01",
@@ -2399,8 +2401,473 @@ window.MACHIRIKU_DATA = (function() {
 
   // HOME'S supplies listing facts, not applications, reviews, owners or coupons.
   const INITIAL_APPLICATIONS = [];
-  const INITIAL_SURVEYS = [];
-  const INITIAL_COUPONS = [];
+
+  // 業種別アンケートテンプレート (surveys.survey_kind = 'TEMPLATE', survey_status = 'DRAFT')
+  const SURVEY_TEMPLATES = [
+    {
+      id: "tpl-I0101",
+      tenancyId: null,
+      industryTypeId: "I0101",
+      industryLabel: "カフェ・喫茶店",
+      surveyKind: "TEMPLATE",
+      surveyStatus: "DRAFT",
+      title: "カフェ・喫茶店向け 来店アンケート",
+      description: "ドリンク・フードの満足度や居心地について、お客様から手軽に声をいただく基本セットです。",
+      questions: [
+        {
+          id: "tpl-q-101-2",
+          questionNo: 2,
+          questionText: "今回のご来店目的を教えてください",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-101-2-1", optionText: "休憩・ひと休み", displayOrder: 1 },
+            { id: "tpl-opt-101-2-2", optionText: "友人・家族との会話", displayOrder: 2 },
+            { id: "tpl-opt-101-2-3", optionText: "仕事・勉強・読書", displayOrder: 3 },
+            { id: "tpl-opt-101-2-4", optionText: "テイクアウト利用", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-101-3",
+          questionNo: 3,
+          questionText: "特に満足いただいた点はどれですか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-101-3-1", optionText: "コーヒー・ドリンクの味", displayOrder: 1 },
+            { id: "tpl-opt-101-3-2", optionText: "フード・スイーツの味", displayOrder: 2 },
+            { id: "tpl-opt-101-3-3", optionText: "店内の雰囲気・居心地", displayOrder: 3 },
+            { id: "tpl-opt-101-3-4", optionText: "スタッフの接客", displayOrder: 4 },
+            { id: "tpl-opt-101-3-5", optionText: "価格とのバランス", displayOrder: 5 }
+          ]
+        },
+        {
+          id: "tpl-q-101-4",
+          questionNo: 4,
+          questionText: "今後あったら嬉しいメニューや時間帯はありますか？",
+          answerKind: "SINGLE",
+          isRequired: false,
+          options: [
+            { id: "tpl-opt-101-4-1", optionText: "朝モーニング営業の拡充", displayOrder: 1 },
+            { id: "tpl-opt-101-4-2", optionText: "季節限定ドリンク・スイーツ", displayOrder: 2 },
+            { id: "tpl-opt-101-4-3", optionText: "ランチ・軽食セット", displayOrder: 3 },
+            { id: "tpl-opt-101-4-4", optionText: "今のままで十分満足", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-101-5",
+          questionNo: 5,
+          questionText: "お店へのご感想・ご要望があればお聞かせください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ]
+    },
+    {
+      id: "tpl-I0102",
+      tenancyId: null,
+      industryTypeId: "I0102",
+      industryLabel: "レストラン・飲食",
+      surveyKind: "TEMPLATE",
+      surveyStatus: "DRAFT",
+      title: "レストラン・飲食店向け 来店アンケート",
+      description: "お料理の提供スピード・ボリューム・再来店意向を把握する標準テンプレートです。",
+      questions: [
+        {
+          id: "tpl-q-102-2",
+          questionNo: 2,
+          questionText: "お料理の味・ボリュームはいかがでしたか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-102-2-1", optionText: "期待以上だった", displayOrder: 1 },
+            { id: "tpl-opt-102-2-2", optionText: "ちょうど良く満足した", displayOrder: 2 },
+            { id: "tpl-opt-102-2-3", optionText: "普通", displayOrder: 3 },
+            { id: "tpl-opt-102-2-4", optionText: "改善してほしい点があった", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-102-3",
+          questionNo: 3,
+          questionText: "当店のことを何でお知りになりましたか？",
+          answerKind: "SINGLE",
+          isRequired: false,
+          options: [
+            { id: "tpl-opt-102-3-1", optionText: "通りがかり・店頭を見て", displayOrder: 1 },
+            { id: "tpl-opt-102-3-2", optionText: "マチリク（開店のようす）", displayOrder: 2 },
+            { id: "tpl-opt-102-3-3", optionText: "SNS・マップ検索", displayOrder: 3 },
+            { id: "tpl-opt-102-3-4", optionText: "知人・家族の紹介", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-102-4",
+          questionNo: 4,
+          questionText: "またご来店いただけますか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-102-4-1", optionText: "ぜひまた来たい", displayOrder: 1 },
+            { id: "tpl-opt-102-4-2", optionText: "機会があれば来たい", displayOrder: 2 },
+            { id: "tpl-opt-102-4-3", optionText: "わからない", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "tpl-q-102-5",
+          questionNo: 5,
+          questionText: "お気づきの点やスタッフへのメッセージ（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ]
+    },
+    {
+      id: "tpl-I0203",
+      tenancyId: null,
+      industryTypeId: "I0203",
+      industryLabel: "雑貨・小売店",
+      surveyKind: "TEMPLATE",
+      surveyStatus: "DRAFT",
+      title: "雑貨・小売店向け 来店アンケート",
+      description: "品揃え・店内の見やすさ・立ち寄りやすさを確認するテンプレートです。",
+      questions: [
+        {
+          id: "tpl-q-203-2",
+          questionNo: 2,
+          questionText: "店内の商品陳列・見やすさはいかがでしたか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-203-2-1", optionText: "とても見やすかった", displayOrder: 1 },
+            { id: "tpl-opt-203-2-2", optionText: "おおむね見やすかった", displayOrder: 2 },
+            { id: "tpl-opt-203-2-3", optionText: "やや探しにくかった", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "tpl-q-203-3",
+          questionNo: 3,
+          questionText: "今後さらに増やしてほしい商品ジャンルはどれですか？",
+          answerKind: "SINGLE",
+          isRequired: false,
+          options: [
+            { id: "tpl-opt-203-3-1", optionText: "日常使いの生活雑貨", displayOrder: 1 },
+            { id: "tpl-opt-203-3-2", optionText: "ギフト・贈り物向けアイテム", displayOrder: 2 },
+            { id: "tpl-opt-203-3-3", optionText: "地元作家・栃木の特産品", displayOrder: 3 },
+            { id: "tpl-opt-203-3-4", optionText: "その他", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-203-4",
+          questionNo: 4,
+          questionText: "お探しの商品やご要望があればご記入ください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ]
+    },
+    {
+      id: "tpl-I0301",
+      tenancyId: null,
+      industryTypeId: "I0301",
+      industryLabel: "美容室・サービス",
+      surveyKind: "TEMPLATE",
+      surveyStatus: "DRAFT",
+      title: "美容・生活サービス向け 来店アンケート",
+      description: "カウンセリングの丁寧さ・仕上がり・予約のしやすさを確認するテンプレートです。",
+      questions: [
+        {
+          id: "tpl-q-301-2",
+          questionNo: 2,
+          questionText: "事前のご説明・カウンセリングは十分でしたか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-301-2-1", optionText: "とても丁寧で安心できた", displayOrder: 1 },
+            { id: "tpl-opt-301-2-2", optionText: "おおむね十分だった", displayOrder: 2 },
+            { id: "tpl-opt-301-2-3", optionText: "もう少し相談したかった", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "tpl-q-301-3",
+          questionNo: 3,
+          questionText: "店舗への通いやすさ・予約の取りやすさはいかがですか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-301-3-1", optionText: "通いやすく予約も取りやすい", displayOrder: 1 },
+            { id: "tpl-opt-301-3-2", optionText: "平日・夕方以降の枠を増やしてほしい", displayOrder: 2 },
+            { id: "tpl-opt-301-3-3", optionText: "土日祝の枠を増やしてほしい", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "tpl-q-301-4",
+          questionNo: 4,
+          questionText: "施術やサービスへのご感想をお聞かせください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ]
+    },
+    {
+      id: "tpl-I0401",
+      tenancyId: null,
+      industryTypeId: "I0401",
+      industryLabel: "教室・コワーキング",
+      surveyKind: "TEMPLATE",
+      surveyStatus: "DRAFT",
+      title: "教室・コワーキング向け 来店アンケート",
+      description: "利用環境の快適さや設備ニーズを把握するためのテンプレートです。",
+      questions: [
+        {
+          id: "tpl-q-401-2",
+          questionNo: 2,
+          questionText: "学習・作業環境（音・明るさ・座席）の快適さはいかがでしたか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "tpl-opt-401-2-1", optionText: "とても集中できた", displayOrder: 1 },
+            { id: "tpl-opt-401-2-2", optionText: "おおむね快適だった", displayOrder: 2 },
+            { id: "tpl-opt-401-2-3", optionText: "改善してほしい点がある", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "tpl-q-401-3",
+          questionNo: 3,
+          questionText: "今後充実してほしい設備・サポートは何ですか？",
+          answerKind: "SINGLE",
+          isRequired: false,
+          options: [
+            { id: "tpl-opt-401-3-1", optionText: "電源・Wi-Fi・オンライン会議ブース", displayOrder: 1 },
+            { id: "tpl-opt-401-3-2", optionText: "駐輪・送迎スペースの案内", displayOrder: 2 },
+            { id: "tpl-opt-401-3-3", optionText: "定期利用・回数券プラン", displayOrder: 3 },
+            { id: "tpl-opt-401-3-4", optionText: "現在の設備で満足", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "tpl-q-401-4",
+          questionNo: 4,
+          questionText: "ご意見・ご要望があればご記入ください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ]
+    }
+  ];
+
+  const INITIAL_COUPONS = [
+    {
+      id: "cpn-survey-01",
+      propId: "prop-orion-01",
+      storeName: "日光焙煎珈琲スタンド オリオン通り店",
+      title: "アンケート回答お礼 ドリンク50円引き",
+      type: "amount",
+      typeLabel: "割引額",
+      discountValue: "50円引き",
+      condition: "次回ご来店時・ドリンク全品対象（1会計1回まで）",
+      targetType: "survey_respondent",
+      targetLabel: "来店後アンケートに回答したお客様",
+      maxLimit: 200,
+      issuedCount: 4,
+      usedCount: 2,
+      startDate: "2026-11-15",
+      expireDate: "2027-03-31",
+      status: "active",
+      code: "CPN-ORION50",
+      isUsedByCurrentUser: false
+    }
+  ];
+
+  const INITIAL_SURVEYS = [
+    {
+      id: "srv-init-01",
+      tenancyId: "ten-virtual-prop-orion-01",
+      propId: "prop-orion-01",
+      storeName: "日光焙煎珈琲スタンド オリオン通り店",
+      industryTypeId: null,
+      title: "ご来店後の満足度・メニュー改善アンケート",
+      surveyTitle: "ご来店後の満足度・メニュー改善アンケート",
+      description: "本日はご来店ありがとうございます。今後のメニューや営業時間づくりの参考に、1分ほどでご感想をお聞かせください。",
+      surveyKind: "POST_VISIT",
+      sourceTemplateId: "tpl-I0101",
+      surveyStatus: "OPEN",
+      status: "published",
+      statusLabel: "公開中",
+      qrToken: "mchrk01orion2026open9f4a2c8e1b7d",
+      qrTokenHash: "7f83b1657ff1fc53b92dc18148a1d65dfc2d4b1fa3d677284addd200126d9069",
+      startsAt: "2026-11-15T09:00:00+09:00",
+      endsAt: null,
+      rewardCouponId: "cpn-survey-01",
+      questions: [
+        {
+          id: "q-init-01-2",
+          questionNo: 2,
+          questionText: "今回のご来店目的を教えてください",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "opt-init-01-2-1", optionText: "休憩・ひと休み", displayOrder: 1 },
+            { id: "opt-init-01-2-2", optionText: "友人・家族との会話", displayOrder: 2 },
+            { id: "opt-init-01-2-3", optionText: "仕事・勉強・読書", displayOrder: 3 },
+            { id: "opt-init-01-2-4", optionText: "テイクアウト利用", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "q-init-01-3",
+          questionNo: 3,
+          questionText: "特に満足いただいた点はどれですか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "opt-init-01-3-1", optionText: "コーヒー・ドリンクの味", displayOrder: 1 },
+            { id: "opt-init-01-3-2", optionText: "焼き菓子・軽食の味", displayOrder: 2 },
+            { id: "opt-init-01-3-3", optionText: "店内の雰囲気・居心地", displayOrder: 3 },
+            { id: "opt-init-01-3-4", optionText: "スタッフの接客", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "q-init-01-4",
+          questionNo: 4,
+          questionText: "今後あったら嬉しいサービスはどれですか？",
+          answerKind: "SINGLE",
+          isRequired: false,
+          options: [
+            { id: "opt-init-01-4-1", optionText: "朝7時台からのモーニング営業", displayOrder: 1 },
+            { id: "opt-init-01-4-2", optionText: "デカフェ・豆乳オプションの拡充", displayOrder: 2 },
+            { id: "tpl-opt-01-4-3", optionText: "季節限定の地元いちごスイーツ", displayOrder: 3 },
+            { id: "opt-init-01-4-4", optionText: "今のままで十分満足", displayOrder: 4 }
+          ]
+        },
+        {
+          id: "q-init-01-5",
+          questionNo: 5,
+          questionText: "お店へのご感想・ご要望があればお聞かせください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ],
+      responses: [
+        {
+          id: "resp-init-01",
+          surveyId: "srv-init-01",
+          residentUserId: "usr-demo-r2",
+          rating: 5,
+          ageGroupSnapshot: "20代",
+          genderSnapshot: "女性",
+          municipalitySnapshot: "宇都宮市",
+          respondedAt: "2026-12-08T14:20:00+09:00",
+          answers: [
+            { questionId: "q-init-01-2", surveyId: "srv-init-01", optionId: "opt-init-01-2-1", textAnswer: null },
+            { questionId: "q-init-01-3", surveyId: "srv-init-01", optionId: "opt-init-01-3-1", textAnswer: null },
+            { questionId: "q-init-01-4", surveyId: "srv-init-01", optionId: "tpl-opt-01-4-3", textAnswer: null },
+            { questionId: "q-init-01-5", surveyId: "srv-init-01", optionId: null, textAnswer: "ハンドドリップの香りが良く、アーケード内で雨の日も立ち寄りやすかったです。" }
+          ]
+        },
+        {
+          id: "resp-init-02",
+          surveyId: "srv-init-01",
+          residentUserId: "usr-demo-r3",
+          rating: 4,
+          ageGroupSnapshot: "30代",
+          genderSnapshot: "男性",
+          municipalitySnapshot: "宇都宮市",
+          respondedAt: "2026-12-09T08:45:00+09:00",
+          answers: [
+            { questionId: "q-init-01-2", surveyId: "srv-init-01", optionId: "opt-init-01-2-4", textAnswer: null },
+            { questionId: "q-init-01-3", surveyId: "srv-init-01", optionId: "opt-init-01-3-4", textAnswer: null },
+            { questionId: "q-init-01-4", surveyId: "srv-init-01", optionId: "opt-init-01-4-1", textAnswer: null },
+            { questionId: "q-init-01-5", surveyId: "srv-init-01", optionId: null, textAnswer: "通勤前に買えるとさらに通いやすくなります。" }
+          ]
+        },
+        {
+          id: "resp-init-03",
+          surveyId: "srv-init-01",
+          residentUserId: "usr-demo-r4",
+          rating: 5,
+          ageGroupSnapshot: "40代",
+          genderSnapshot: "女性",
+          municipalitySnapshot: "鹿沼市",
+          respondedAt: "2026-12-09T16:10:00+09:00",
+          answers: [
+            { questionId: "q-init-01-2", surveyId: "srv-init-01", optionId: "opt-init-01-2-2", textAnswer: null },
+            { questionId: "q-init-01-3", surveyId: "srv-init-01", optionId: "opt-init-01-3-3", textAnswer: null },
+            { questionId: "q-init-01-4", surveyId: "srv-init-01", optionId: "opt-init-01-4-2", textAnswer: null }
+          ]
+        },
+        {
+          id: "resp-init-04",
+          surveyId: "srv-init-01",
+          residentUserId: "usr-demo-r5",
+          rating: 4,
+          ageGroupSnapshot: "50代",
+          genderSnapshot: "男性",
+          municipalitySnapshot: "宇都宮市",
+          respondedAt: "2026-12-10T11:30:00+09:00",
+          answers: [
+            { questionId: "q-init-01-2", surveyId: "srv-init-01", optionId: "opt-init-01-2-3", textAnswer: null },
+            { questionId: "q-init-01-3", surveyId: "srv-init-01", optionId: "opt-init-01-3-2", textAnswer: null },
+            { questionId: "q-init-01-4", surveyId: "srv-init-01", optionId: "opt-init-01-4-4", textAnswer: null },
+            { questionId: "q-init-01-5", surveyId: "srv-init-01", optionId: null, textAnswer: "カウンター席が広く落ち着いて作業できました。" }
+          ]
+        }
+      ],
+      ratingAvg: 4.5,
+      responseCount: 4,
+      createdAt: "2026-11-15T08:30:00+09:00",
+      updatedAt: "2026-11-15T09:00:00+09:00"
+    },
+    {
+      id: "srv-init-02",
+      tenancyId: "ten-virtual-prop-kamagawa-06",
+      propId: "prop-kamagawa-06",
+      storeName: "釜川テラス ベーカリー＆デリ",
+      industryTypeId: null,
+      title: "週末ブランチ営業に関するアンケート（下書き）",
+      surveyTitle: "週末ブランチ営業に関するアンケート（下書き）",
+      description: "ご来店ありがとうございます。週末ブランチの時間帯や人気メニューについてお聞かせください。",
+      surveyKind: "POST_VISIT",
+      sourceTemplateId: "tpl-I0102",
+      surveyStatus: "DRAFT",
+      status: "draft",
+      statusLabel: "下書き",
+      qrToken: null,
+      qrTokenHash: null,
+      startsAt: null,
+      endsAt: null,
+      rewardCouponId: null,
+      questions: [
+        {
+          id: "q-init-02-2",
+          questionNo: 2,
+          questionText: "お料理の味・ボリュームはいかがでしたか？",
+          answerKind: "SINGLE",
+          isRequired: true,
+          options: [
+            { id: "opt-init-02-2-1", optionText: "期待以上だった", displayOrder: 1 },
+            { id: "opt-init-02-2-2", optionText: "ちょうど良く満足した", displayOrder: 2 },
+            { id: "opt-init-02-2-3", optionText: "普通", displayOrder: 3 }
+          ]
+        },
+        {
+          id: "q-init-02-3",
+          questionNo: 3,
+          questionText: "今後期待したいメニューやご要望があればお書きください（任意）",
+          answerKind: "TEXT",
+          isRequired: false,
+          options: []
+        }
+      ],
+      responses: [],
+      ratingAvg: 0,
+      responseCount: 0,
+      createdAt: "2026-12-10T10:00:00+09:00",
+      updatedAt: "2026-12-10T10:00:00+09:00"
+    }
+  ];
   const INITIAL_OFFERS = [];
   const INITIAL_TENANCIES = [];
   const INITIAL_OPENING_PLANS = [];
@@ -2650,6 +3117,7 @@ window.MACHIRIKU_DATA = (function() {
     PROPERTIES,
     USERS,
     INITIAL_APPLICATIONS,
+    SURVEY_TEMPLATES,
     INITIAL_SURVEYS,
     INITIAL_COUPONS,
     INITIAL_OFFERS,

@@ -1,0 +1,1924 @@
+/**
+ * マチリク (Machiriku) - 来店アンケート系6画面 (B04/B05/S24/B06/R03/B07) コントローラー
+ *
+ * 将来のバックエンド(Java/DB)連携時は、本ファイル先頭の SurveyRepository のみを
+ * API呼び出しに差し替えることで、画面ロジックを変更せず移行できる構成とする。
+ */
+window.MachirikuSurveyPages = (function () {
+  const SURVEY_ROUTES = {
+    b04: "/jp/machiriku/servlet/survey/SurveyManage.action",
+    s22: "/jp/machiriku/servlet/survey/SurveyManage.action",
+    b05: "/jp/machiriku/servlet/survey/SurveyAdd.action",
+    s23: "/jp/machiriku/servlet/survey/SurveyAdd.action",
+    s24: "/jp/machiriku/servlet/survey/SurveyPreview.action",
+    b06: "/jp/machiriku/servlet/survey/SurveyQr.action",
+    s25: "/jp/machiriku/servlet/survey/SurveyQr.action",
+    r03: "/jp/machiriku/servlet/survey/SurveyAnswer.action",
+    s26: "/jp/machiriku/servlet/survey/SurveyAnswer.action",
+    b07: "/jp/machiriku/servlet/survey/SurveyResult.action",
+    s27: "/jp/machiriku/servlet/survey/SurveyResult.action"
+  };
+
+  // =========================================================================
+  // データアクセス窓口 (バックエンド/DAO 移行時の差し替え境界)
+  // =========================================================================
+  const SurveyRepository = {
+    getStore() {
+      return window.MachirikuStore;
+    },
+    getCurrentRole() {
+      return this.getStore()?.getState?.()?.currentRole || "resident";
+    },
+    getCurrentRoleLabel() {
+      const state = this.getStore()?.getState?.();
+      return state?.currentUser?.roleName || state?.currentRole || "地域住民";
+    },
+    setRole(role) {
+      this.getStore()?.setRole?.(role);
+    },
+    getSurveys() {
+      return this.getStore()?.getPostVisitSurveys?.() || [];
+    },
+    getSurveyById(id) {
+      const s = this.getStore()?.getSurveyById?.(id);
+      return s && (s.surveyKind || "POST_VISIT") === "POST_VISIT" ? s : null;
+    },
+    getTemplates(industryTypeId) {
+      return this.getStore()?.getSurveyTemplates?.(industryTypeId) || [];
+    },
+    getCoupons() {
+      return this.getStore()?.getState?.()?.coupons || [];
+    },
+    getCouponById(id) {
+      return id ? (this.getStore()?.getCouponById?.(id) || null) : null;
+    },
+    getStoreCandidates() {
+      const store = this.getStore();
+      const tenancies = (store?.getTenancies?.() || []).filter(t => t.tenancyStatus !== "CANCELLED");
+      const candidates = [];
+      const seenProps = new Set();
+
+      tenancies.forEach((t) => {
+        if (t.propId) seenProps.add(t.propId);
+        candidates.push({
+          tenancyId: t.id,
+          propId: t.propId || "",
+          storeName: t.storeName || t.propTitle || "出店店舗",
+          industryTypeId: t.genreId || "",
+          label: `${t.storeName || t.propTitle}（契約済店舗）`,
+          isVirtual: false
+        });
+      });
+
+      const props = store?.getProperties?.() || [];
+      const prioritized = props.filter(p => p.status === "opened" || p.status === "preparing");
+      const propList = prioritized.length ? prioritized : props;
+      propList.forEach((p) => {
+        if (seenProps.has(p.id)) return;
+        const storeName = p.storePlan?.storeName || p.contractedStoreName || p.title;
+        candidates.push({
+          tenancyId: `ten-virtual-${p.id}`,
+          propId: p.id,
+          storeName,
+          industryTypeId: p.topDemands?.[0]?.subcatId || "",
+          label: p.storePlan?.storeName ? `${p.storePlan.storeName}（${p.title}）` : p.title,
+          isVirtual: true
+        });
+      });
+      return candidates;
+    },
+    getResidentSnapshotPreview() {
+      const state = this.getStore()?.getState?.();
+      const u = state?.currentUser?.role === "resident" ? state.currentUser : (state?.users?.resident || {});
+      const age = (u.ageGroup && u.ageGroup !== "未設定") ? u.ageGroup : "未設定";
+      const gender = (u.gender && u.gender !== "回答しない") ? u.gender : "回答しない";
+      const rawAddr = String(u.livingArea || u.locations?.[0]?.address || "宇都宮市")
+        .replace(/^(東京都|北海道|(?:京都|大阪)府|.{2,3}県)/, "")
+        .trim();
+      const m = rawAddr.match(/^([^\d０-９\s]+?[市区町村])/);
+      const municipality = m ? m[1] : (rawAddr.split(/[\s\d０-９]/)[0] || "未設定");
+      return { age, gender, municipality };
+    },
+    hasAnswered(surveyId) {
+      return Boolean(this.getStore()?.hasAnsweredSurvey?.(surveyId));
+    },
+    createSurvey(payload) {
+      return this.getStore()?.createSurvey?.(payload);
+    },
+    updateSurvey(surveyId, payload) {
+      return this.getStore()?.updateSurvey?.(surveyId, payload);
+    },
+    publishSurvey(surveyId, opts) {
+      return this.getStore()?.publishSurvey?.(surveyId, opts);
+    },
+    closeSurvey(surveyId) {
+      return this.getStore()?.closeSurvey?.(surveyId);
+    },
+    submitResponse(surveyId, payload) {
+      return this.getStore()?.submitSurveyResponse?.(surveyId, payload);
+    }
+  };
+
+  // =========================================================================
+  // 共通ユーティリティ
+  // =========================================================================
+  function getCtx() {
+    if (typeof window !== "undefined" && window.__MACHIRIKU_CONTEXT_PATH__ !== undefined) {
+      return String(window.__MACHIRIKU_CONTEXT_PATH__ || "").replace(/\/+$/, "");
+    }
+    const fromBody = document.body?.getAttribute?.("data-context-path");
+    return fromBody ? String(fromBody).replace(/\/+$/, "") : "";
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[c]));
+  }
+
+  function buildUrl(path, params = {}) {
+    const clean = path.startsWith("/") ? path : `/${path}`;
+    const base = `${getCtx()}${clean}`;
+    const sp = new URLSearchParams();
+    Object.keys(params || {}).forEach((k) => {
+      if (params[k] !== undefined && params[k] !== null && params[k] !== "") {
+        sp.set(k, String(params[k]));
+      }
+    });
+    const qs = sp.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
+
+  function surveyUrl(screenKey, params = {}) {
+    const route = SURVEY_ROUTES[String(screenKey || "").toLowerCase()] || SURVEY_ROUTES.b04;
+    return buildUrl(route, params);
+  }
+
+  function indexUrl(hash = "#s01") {
+    return `${getCtx()}/index.jsp${hash}`;
+  }
+
+  function setText(id, val) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val == null ? "" : String(val);
+  }
+
+  function showToast(msg) {
+    window.MachirikuApp?.showToast?.(msg);
+  }
+
+  function formatDateTime(raw) {
+    if (!raw) return "未設定";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function toDatetimeLocalValue(raw) {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatPeriodText(survey) {
+    if (!survey) return "";
+    if (survey.surveyStatus === "DRAFT") {
+      return survey.endsAt ? `公開前（予定終了日時: ${formatDateTime(survey.endsAt)}）` : "公開前（下書き）";
+    }
+    const startText = survey.startsAt ? formatDateTime(survey.startsAt) : "開始済み";
+    const endText = survey.endsAt ? formatDateTime(survey.endsAt) : "終了日時指定なし";
+    return `受付期間: ${startText} 〜 ${endText}`;
+  }
+
+  function statusBadgeMeta(status) {
+    switch (status) {
+      case "OPEN":
+        return { cls: "status-opened", label: "公開中" };
+      case "CLOSED":
+        return { cls: "b04-status-closed", label: "受付終了" };
+      case "DRAFT":
+      default:
+        return { cls: "b04-status-draft", label: "下書き" };
+    }
+  }
+
+  function showRoleNotice(noticeId, btnId, allowedRoles, roleLabel, switchToRole) {
+    const el = document.getElementById(noticeId);
+    if (!el) return;
+    const curRole = SurveyRepository.getCurrentRole();
+    const ok = allowedRoles.includes(curRole);
+    el.hidden = ok;
+    if (!ok) {
+      const textEl = el.querySelector("[data-role-notice-text]");
+      if (textEl) {
+        textEl.textContent = `現在【${SurveyRepository.getCurrentRoleLabel()}】視点で表示中です。この画面の主な対象ロールは【${roleLabel}】です。`;
+      }
+    }
+    const btn = document.getElementById(btnId);
+    if (btn && btn.dataset.bound !== "true") {
+      btn.dataset.bound = "true";
+      btn.addEventListener("click", () => {
+        SurveyRepository.setRole(switchToRole);
+      });
+    }
+  }
+
+  function bindDialogLightDismissFallback(dialog) {
+    if (!dialog || ("closedBy" in HTMLDialogElement.prototype)) return;
+    const isOutside = (e) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let startedOutside = false;
+    dialog.addEventListener("pointerdown", (e) => {
+      startedOutside = isOutside(e);
+    });
+    dialog.addEventListener("pointerup", (e) => {
+      if (startedOutside && isOutside(e)) dialog.close("cancel");
+      startedOutside = false;
+    });
+  }
+
+  function openConfirmDialog({ id = "survey-confirm-dialog", title, subtitle = "", desc, confirmLabel = "確定する", confirmClass = "btn-primary", onConfirm }) {
+    const prev = document.getElementById(id);
+    if (prev) prev.remove();
+
+    const dialog = document.createElement("dialog");
+    dialog.id = id;
+    dialog.className = "o01-confirm-dialog";
+    dialog.setAttribute("closedby", "any");
+    dialog.setAttribute("aria-labelledby", `${id}-title`);
+    dialog.innerHTML = `
+      <form method="dialog" class="o01-dialog-panel">
+        <h2 id="${escapeHtml(id)}-title" class="o01-dialog-title">${escapeHtml(title)}</h2>
+        ${subtitle ? `<p class="o01-dialog-prop">${escapeHtml(subtitle)}</p>` : ""}
+        <p class="o01-dialog-desc">${escapeHtml(desc)}</p>
+        <div class="o01-dialog-actions">
+          <button type="submit" value="cancel" class="btn-secondary o01-dialog-cancel" autofocus>キャンセル</button>
+          <button type="submit" value="confirm" class="${escapeHtml(confirmClass)} o01-dialog-confirm">${escapeHtml(confirmLabel)}</button>
+        </div>
+      </form>
+    `;
+
+    bindDialogLightDismissFallback(dialog);
+    dialog.addEventListener("close", () => {
+      const chosen = dialog.returnValue;
+      dialog.returnValue = "";
+      dialog.remove();
+      if (chosen === "confirm" && typeof onConfirm === "function") {
+        onConfirm();
+      }
+    }, { once: true });
+
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
+  function renderQrInto(containerId, targetUrl, altText) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    container.replaceChildren();
+    if (!window.qrcode) {
+      const msg = document.createElement("p");
+      msg.className = "sample-note";
+      msg.textContent = "QRコード生成ライブラリを読み込めませんでした。ページを再読み込みしてください。";
+      container.appendChild(msg);
+      return;
+    }
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(targetUrl);
+      qr.make();
+      container.innerHTML = qr.createImgTag(5, 8, altText || "来店アンケート回答用QRコード");
+      const img = container.querySelector("img");
+      if (img && !img.getAttribute("alt")) {
+        img.setAttribute("alt", altText || "来店アンケート回答用QRコード");
+      }
+    } catch (err) {
+      const msg = document.createElement("p");
+      msg.className = "sample-note";
+      msg.textContent = "QRコードを生成できませんでした。";
+      container.appendChild(msg);
+    }
+  }
+
+  // =========================================================================
+  // B04 (S22): 来店アンケート管理
+  // =========================================================================
+  let b04FilterStatus = "ALL";
+  let b04FilterStore = "ALL";
+  let b04FilterKeyword = "";
+
+  function hydrateB04(params = {}) {
+    if (!document.getElementById("b04-section")) return false;
+    showRoleNotice("b04-role-notice", "b04-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const requestedStatus = String(params.status || "").toUpperCase();
+    if (["ALL", "OPEN", "DRAFT", "CLOSED"].includes(requestedStatus) && !document.getElementById("b04-section").dataset.init) {
+      b04FilterStatus = requestedStatus;
+    }
+    document.getElementById("b04-section").dataset.init = "true";
+
+    const surveys = SurveyRepository.getSurveys();
+    const openCount = surveys.filter(s => s.surveyStatus === "OPEN").length;
+    const draftCount = surveys.filter(s => s.surveyStatus === "DRAFT").length;
+    const closedCount = surveys.filter(s => s.surveyStatus === "CLOSED").length;
+    const totalResponses = surveys.reduce((sum, s) => sum + (Number(s.responseCount) || 0), 0);
+    const weightedSum = surveys.reduce((sum, s) => sum + (Number(s.ratingAvg) || 0) * (Number(s.responseCount) || 0), 0);
+    const overallAvg = totalResponses > 0 ? (Math.round((weightedSum / totalResponses) * 10) / 10).toFixed(1) : "—";
+
+    setText("b04-kpi-total", surveys.length);
+    setText("b04-kpi-open", openCount);
+    setText("b04-kpi-responses", totalResponses);
+    setText("b04-kpi-rating", overallAvg);
+
+    setText("b04-count-all", surveys.length);
+    setText("b04-count-open", openCount);
+    setText("b04-count-draft", draftCount);
+    setText("b04-count-closed", closedCount);
+
+    const storeSelect = document.getElementById("b04-store-filter");
+    if (storeSelect) {
+      const storeNames = Array.from(new Set(surveys.map(s => s.storeName).filter(Boolean)));
+      const prevVal = b04FilterStore;
+      storeSelect.replaceChildren();
+      const allOpt = document.createElement("option");
+      allOpt.value = "ALL";
+      allOpt.textContent = "すべての店舗";
+      storeSelect.appendChild(allOpt);
+      storeNames.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        storeSelect.appendChild(opt);
+      });
+      storeSelect.value = storeNames.includes(prevVal) ? prevVal : "ALL";
+      b04FilterStore = storeSelect.value;
+    }
+
+    const renderList = () => {
+      const kw = b04FilterKeyword.trim().toLowerCase();
+      const filtered = surveys.filter((s) => {
+        if (b04FilterStatus !== "ALL" && s.surveyStatus !== b04FilterStatus) return false;
+        if (b04FilterStore !== "ALL" && s.storeName !== b04FilterStore) return false;
+        if (kw) {
+          const hay = `${s.title} ${s.storeName} ${s.description}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      setText("b04-visible-count", filtered.length);
+      const emptyEl = document.getElementById("b04-empty-state");
+      const listEl = document.getElementById("b04-survey-list");
+      if (!listEl || !emptyEl) return;
+
+      if (!filtered.length) {
+        listEl.replaceChildren();
+        emptyEl.hidden = false;
+        setText("b04-empty-title", surveys.length ? "条件に一致するアンケートはありません" : "来店アンケートはまだありません");
+        setText("b04-empty-desc", surveys.length
+          ? "状態タブや検索条件を変更するか、新しいアンケートを作成してください。"
+          : "業種別テンプレートを選んで、お店の来店後アンケートをすぐに作成できます。公開後は店内掲示用QRコードを発行できます。");
+        return;
+      }
+
+      emptyEl.hidden = true;
+      listEl.innerHTML = filtered.map((s) => {
+        const badge = statusBadgeMeta(s.surveyStatus);
+        const coupon = SurveyRepository.getCouponById(s.rewardCouponId);
+        const totalQuestions = 1 + (s.questions?.length || 0);
+        const periodLabel = formatPeriodText(s);
+
+        let actionsHtml = "";
+        if (s.surveyStatus === "DRAFT") {
+          actionsHtml = `
+            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b05", { id: s.id }))}">下書きを編集</a>
+            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">公開前プレビューへ</a>
+          `;
+        } else if (s.surveyStatus === "OPEN") {
+          actionsHtml = `
+            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b06", { id: s.id }))}">QRコード表示</a>
+            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
+            <button type="button" class="btn-secondary btn-sm btn-danger-outline" data-b04-close="${escapeHtml(s.id)}">受付終了</button>
+          `;
+        } else {
+          actionsHtml = `
+            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">設問内容を確認</a>
+            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
+          `;
+        }
+
+        return `
+          <article class="detail-card apply-item-card">
+            <div class="apply-item-head">
+              <div class="apply-item-main">
+                <div class="apply-item-meta">
+                  <span class="badge-status ${escapeHtml(badge.cls)}">${escapeHtml(badge.label)}</span>
+                  <span class="qual-badge">全${totalQuestions}問（Q1満足度＋独自${s.questions?.length || 0}問）</span>
+                  ${coupon ? `<span class="apply-summary-pill is-replied">お礼クーポン: ${escapeHtml(coupon.discountValue)}</span>` : ""}
+                </div>
+                <h2 class="apply-item-title">${escapeHtml(s.title)}</h2>
+                <div class="apply-item-prop">${escapeHtml(s.storeName)} ／ ${escapeHtml(periodLabel)}</div>
+                <div class="b04-card-stats">
+                  <span>回答数: <strong>${Number(s.responseCount) || 0}</strong> 件</span>
+                  <span>平均満足度: <strong>${s.responseCount > 0 ? Number(s.ratingAvg).toFixed(1) : "—"}</strong> / 5.0</span>
+                  <span>更新: ${escapeHtml(formatDateTime(s.updatedAt || s.createdAt))}</span>
+                </div>
+              </div>
+              <div class="matching-card-actions">
+                ${actionsHtml}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+    };
+
+    const tabs = document.getElementById("b04-status-tabs");
+    if (tabs) {
+      tabs.querySelectorAll("[data-b04-status]").forEach((btn) => {
+        btn.setAttribute("aria-selected", String(btn.getAttribute("data-b04-status") === b04FilterStatus));
+      });
+      if (tabs.dataset.bound !== "true") {
+        tabs.dataset.bound = "true";
+        tabs.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-b04-status]");
+          if (!btn) return;
+          b04FilterStatus = btn.getAttribute("data-b04-status") || "ALL";
+          tabs.querySelectorAll("[data-b04-status]").forEach((b) => {
+            b.setAttribute("aria-selected", String(b === btn));
+          });
+          renderList();
+        });
+      }
+    }
+
+    if (storeSelect && storeSelect.dataset.bound !== "true") {
+      storeSelect.dataset.bound = "true";
+      storeSelect.addEventListener("change", () => {
+        b04FilterStore = storeSelect.value;
+        renderList();
+      });
+    }
+
+    const kwInput = document.getElementById("b04-keyword-filter");
+    if (kwInput && kwInput.dataset.bound !== "true") {
+      kwInput.dataset.bound = "true";
+      kwInput.addEventListener("input", () => {
+        b04FilterKeyword = kwInput.value;
+        renderList();
+      });
+    }
+
+    const listEl = document.getElementById("b04-survey-list");
+    if (listEl && listEl.dataset.bound !== "true") {
+      listEl.dataset.bound = "true";
+      listEl.addEventListener("click", (e) => {
+        const closeBtn = e.target.closest("[data-b04-close]");
+        if (!closeBtn) return;
+        const targetId = closeBtn.getAttribute("data-b04-close");
+        const target = SurveyRepository.getSurveyById(targetId);
+        if (!target) return;
+        openConfirmDialog({
+          id: "b04-close-survey-dialog",
+          title: "アンケートの回答受付を終了しますか？",
+          subtitle: `${target.storeName} / ${target.title}`,
+          desc: "受付終了（CLOSED）にすると、店頭のQRコードから新しい回答を受け付けなくなります。集計結果は引き続き閲覧できます。",
+          confirmLabel: "受付を終了する",
+          confirmClass: "btn-secondary btn-danger-outline",
+          onConfirm: () => {
+            const res = SurveyRepository.closeSurvey(target.id);
+            if (res?.success) {
+              showToast("アンケートの受付を終了しました");
+            } else {
+              showToast(res?.message || "受付終了に失敗しました");
+            }
+          }
+        });
+      });
+    }
+
+    renderList();
+    return true;
+  }
+
+  // =========================================================================
+  // B05 (S23): 来店アンケート作成・編集
+  // =========================================================================
+  let b05Questions = [];
+  let b05LoadedKey = null;
+
+  function makeEmptyQuestion(answerKind = "SINGLE") {
+    return {
+      id: `q-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      questionText: "",
+      answerKind,
+      isRequired: answerKind === "SINGLE",
+      options: answerKind === "SINGLE"
+        ? [
+            { id: `opt-${Date.now()}-1`, optionText: "" },
+            { id: `opt-${Date.now()}-2`, optionText: "" }
+          ]
+        : []
+    };
+  }
+
+  function hydrateB05(params = {}) {
+    const section = document.getElementById("b05-section");
+    if (!section) return false;
+    showRoleNotice("b05-role-notice", "b05-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const requestedId = String(params.id || "").trim();
+    const notFoundEl = document.getElementById("b05-not-found");
+    const lockedEl = document.getElementById("b05-locked-card");
+    const editorEl = document.getElementById("b05-editor-layout");
+    const editBanner = document.getElementById("b05-edit-banner");
+
+    let targetSurvey = null;
+    if (requestedId) {
+      targetSurvey = SurveyRepository.getSurveyById(requestedId);
+      if (!targetSurvey) {
+        notFoundEl.hidden = false;
+        lockedEl.hidden = true;
+        editorEl.hidden = true;
+        return true;
+      }
+      if (targetSurvey.surveyStatus !== "DRAFT") {
+        notFoundEl.hidden = true;
+        lockedEl.hidden = false;
+        editorEl.hidden = true;
+        setText("b05-locked-title", `このアンケートは「${statusBadgeMeta(targetSurvey.surveyStatus).label}」のため編集できません`);
+        const qrLink = document.getElementById("b05-locked-qr-link");
+        const resLink = document.getElementById("b05-locked-result-link");
+        if (qrLink) {
+          qrLink.hidden = targetSurvey.surveyStatus !== "OPEN";
+          qrLink.href = surveyUrl("b06", { id: targetSurvey.id });
+        }
+        if (resLink) {
+          resLink.href = surveyUrl("b07", { id: targetSurvey.id });
+        }
+        return true;
+      }
+    }
+
+    notFoundEl.hidden = true;
+    lockedEl.hidden = true;
+    editorEl.hidden = false;
+
+    const formEl = document.getElementById("b05-survey-form");
+    const storeSelect = document.getElementById("b05-store-select");
+    const tplSelect = document.getElementById("b05-template-select");
+    const couponSelect = document.getElementById("b05-coupon-select");
+    const titleInput = document.getElementById("b05-title");
+    const descInput = document.getElementById("b05-description");
+    const endsInput = document.getElementById("b05-ends-at");
+    const idInput = document.getElementById("b05-survey-id");
+    const srcTplInput = document.getElementById("b05-source-template-id");
+    const errorBox = document.getElementById("b05-form-error");
+
+    const storeCandidates = SurveyRepository.getStoreCandidates();
+    const prevStoreVal = storeSelect.value;
+    storeSelect.replaceChildren();
+    storeCandidates.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.tenancyId;
+      opt.dataset.propId = c.propId;
+      opt.dataset.storeName = c.storeName;
+      opt.dataset.industryTypeId = c.industryTypeId;
+      opt.textContent = c.label;
+      storeSelect.appendChild(opt);
+    });
+
+    const templates = SurveyRepository.getTemplates();
+    const prevTplVal = tplSelect.value;
+    tplSelect.replaceChildren();
+    const blankTplOpt = document.createElement("option");
+    blankTplOpt.value = "";
+    blankTplOpt.textContent = "テンプレートを選択してください…";
+    tplSelect.appendChild(blankTplOpt);
+    templates.forEach((tpl) => {
+      const opt = document.createElement("option");
+      opt.value = tpl.id;
+      opt.textContent = `【${tpl.industryLabel}】${tpl.title}`;
+      tplSelect.appendChild(opt);
+    });
+    if (prevTplVal) tplSelect.value = prevTplVal;
+
+    const coupons = SurveyRepository.getCoupons();
+    const prevCouponVal = couponSelect.value;
+    couponSelect.replaceChildren();
+    const noCouponOpt = document.createElement("option");
+    noCouponOpt.value = "";
+    noCouponOpt.textContent = "お礼クーポンを設定しない";
+    couponSelect.appendChild(noCouponOpt);
+    coupons.forEach((c) => {
+      const opt = document.createElement("option");
+      opt.value = c.id;
+      opt.textContent = `${c.title}（${c.discountValue}）`;
+      couponSelect.appendChild(opt);
+    });
+
+    const loadKey = requestedId || `new:${params.tenancyId || ""}:${params.propId || ""}:${params.templateId || ""}`;
+    if (b05LoadedKey !== loadKey) {
+      b05LoadedKey = loadKey;
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+
+      if (targetSurvey) {
+        idInput.value = targetSurvey.id;
+        srcTplInput.value = targetSurvey.sourceTemplateId || "";
+        if (editBanner) {
+          editBanner.hidden = false;
+          setText("b05-edit-banner-text", `下書き『${targetSurvey.title}』を編集中です`);
+        }
+        setText("b05-bc-current", "下書き編集");
+        setText("b05-page-title", "来店アンケート編集（下書き）");
+
+        const matchedStore = storeCandidates.find(c => c.tenancyId === targetSurvey.tenancyId || (targetSurvey.propId && c.propId === targetSurvey.propId));
+        if (matchedStore) storeSelect.value = matchedStore.tenancyId;
+        titleInput.value = targetSurvey.title || "";
+        descInput.value = targetSurvey.description || "";
+        couponSelect.value = targetSurvey.rewardCouponId || "";
+        endsInput.value = toDatetimeLocalValue(targetSurvey.endsAt);
+        b05Questions = (targetSurvey.questions || []).map((q) => ({
+          id: q.id,
+          questionText: q.questionText || "",
+          answerKind: q.answerKind === "TEXT" ? "TEXT" : "SINGLE",
+          isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
+          options: (q.options || []).map(o => ({ id: o.id, optionText: o.optionText || "" }))
+        }));
+      } else {
+        idInput.value = "";
+        srcTplInput.value = "";
+        if (editBanner) editBanner.hidden = true;
+        setText("b05-bc-current", "新規アンケート作成");
+        setText("b05-page-title", "来店アンケート作成");
+
+        if (params.tenancyId && storeCandidates.some(c => c.tenancyId === params.tenancyId)) {
+          storeSelect.value = params.tenancyId;
+        } else if (params.propId) {
+          const byProp = storeCandidates.find(c => c.propId === params.propId);
+          if (byProp) storeSelect.value = byProp.tenancyId;
+        }
+
+        const initialTpl = params.templateId
+          ? templates.find(t => t.id === params.templateId)
+          : null;
+        if (initialTpl) {
+          tplSelect.value = initialTpl.id;
+          srcTplInput.value = initialTpl.id;
+          titleInput.value = initialTpl.title;
+          descInput.value = initialTpl.description;
+          b05Questions = initialTpl.questions.map(q => ({
+            id: `q-${Date.now()}-${q.questionNo}`,
+            questionText: q.questionText,
+            answerKind: q.answerKind,
+            isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
+            options: (q.options || []).map((o, i) => ({ id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`, optionText: o.optionText }))
+          }));
+        } else {
+          titleInput.value = "";
+          descInput.value = "";
+          couponSelect.value = "";
+          endsInput.value = "";
+          b05Questions = [makeEmptyQuestion("SINGLE")];
+        }
+      }
+    } else {
+      if (prevStoreVal && storeCandidates.some(c => c.tenancyId === prevStoreVal)) storeSelect.value = prevStoreVal;
+      if (prevCouponVal) couponSelect.value = prevCouponVal;
+    }
+
+    const updateTitleCounter = () => {
+      const len = titleInput.value.length;
+      const counterEl = document.getElementById("b05-title-counter");
+      if (counterEl) {
+        counterEl.textContent = `${len} / 200`;
+        counterEl.classList.toggle("is-over", len > 200);
+      }
+    };
+
+    const updateSummary = () => {
+      const dl = document.getElementById("b05-summary-dl");
+      if (!dl) return;
+      const totalQ = 1 + b05Questions.length;
+      const reqCount = 1 + b05Questions.filter(q => q.answerKind === "SINGLE" && q.isRequired).length;
+      const singleCount = b05Questions.filter(q => q.answerKind === "SINGLE").length;
+      const textCount = b05Questions.filter(q => q.answerKind === "TEXT").length;
+      const selectedOpt = storeSelect.selectedOptions?.[0];
+      const storeText = selectedOpt ? (selectedOpt.dataset.storeName || selectedOpt.textContent) : "未選択";
+      const coupon = SurveyRepository.getCouponById(couponSelect.value);
+
+      dl.innerHTML = `
+        <div><dt>対象店舗</dt><dd>${escapeHtml(storeText)}</dd></div>
+        <div><dt>設問数</dt><dd>合計 ${totalQ} 問（Q1満足度 ＋ 独自 ${b05Questions.length} 問）</dd></div>
+        <div><dt>内訳</dt><dd>選択式 ${singleCount} 問 / 自由記述 ${textCount} 問（必須 ${reqCount} 問）</dd></div>
+        <div><dt>お礼クーポン</dt><dd>${coupon ? escapeHtml(`${coupon.title}（${coupon.discountValue}）`) : "なし"}</dd></div>
+      `;
+    };
+
+    const renderQuestions = () => {
+      const container = document.getElementById("b05-questions-container");
+      const addBtn = document.getElementById("b05-add-question-btn");
+      const limitNote = document.getElementById("b05-question-limit-note");
+      if (!container) return;
+
+      container.innerHTML = b05Questions.map((q, qIdx) => {
+        const qNo = qIdx + 2;
+        const isText = q.answerKind === "TEXT";
+        const canMoveUp = qIdx > 0;
+        const canMoveDown = qIdx < b05Questions.length - 1;
+        const canAddOpt = !isText && q.options.length < 8;
+        const canRemoveOpt = !isText && q.options.length > 2;
+
+        return `
+          <div class="b05-question-card" data-q-index="${qIdx}">
+            <div class="b05-q-head">
+              <div class="b05-q-title-group">
+                <span class="badge-status status-reviewing">Q${qNo}</span>
+                <span class="qual-badge">${isText ? "自由記述（任意固定）" : "単一選択式"}</span>
+              </div>
+              <div class="b05-q-actions">
+                <button type="button" class="btn-secondary btn-xs" data-q-move="-1" ${canMoveUp ? "" : "disabled"} aria-label="Q${qNo}を上に移動">↑</button>
+                <button type="button" class="btn-secondary btn-xs" data-q-move="1" ${canMoveDown ? "" : "disabled"} aria-label="Q${qNo}を下に移動">↓</button>
+                <button type="button" class="btn-secondary btn-xs btn-danger-outline" data-q-remove="${qIdx}">削除</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="b05-q-text-${qIdx}">質問文 <span class="req-mark">*必須（最大300文字）</span></label>
+              <input id="b05-q-text-${qIdx}" type="text" class="form-control" maxlength="300" required data-q-text="${qIdx}" value="${escapeHtml(q.questionText)}" placeholder="例: 本日ご注文いただいたメニューをお選びください">
+            </div>
+
+            <div class="b05-q-controls-row">
+              <div class="b05-kind-group" role="group" aria-label="Q${qNo}の回答形式">
+                <label class="b05-kind-pill">
+                  <input type="radio" name="b05-q-kind-${qIdx}" value="SINGLE" data-q-kind="${qIdx}" ${!isText ? "checked" : ""}>
+                  <span>単一選択式（2〜8択）</span>
+                </label>
+                <label class="b05-kind-pill">
+                  <input type="radio" name="b05-q-kind-${qIdx}" value="TEXT" data-q-kind="${qIdx}" ${isText ? "checked" : ""}>
+                  <span>自由記述（任意）</span>
+                </label>
+              </div>
+
+              <label class="b05-required-toggle ${isText ? "is-locked" : ""}">
+                <input type="checkbox" data-q-required="${qIdx}" ${(!isText && q.isRequired) ? "checked" : ""} ${isText ? "disabled" : ""}>
+                <span>${isText ? "任意回答固定（自由記述は必須不可）" : "回答を必須にする"}</span>
+              </label>
+            </div>
+
+            ${isText ? `
+              <p class="form-hint-text">自由記述欄はお客様が任意で入力します（最大1000文字）。選択式と併用し、最後の設問に配置するのが効果的です。</p>
+            ` : `
+              <div class="b05-options-box">
+                <div class="b05-options-head">
+                  <span>選択肢（2〜8個・各最大200文字・重複不可）</span>
+                  <span>${q.options.length} / 8 個</span>
+                </div>
+                <div class="b05-options-list">
+                  ${q.options.map((opt, oIdx) => `
+                    <div class="b05-option-row">
+                      <span class="b05-option-index">${oIdx + 1}.</span>
+                      <input type="text" class="form-control" maxlength="200" required data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
+                      <button type="button" class="btn-secondary btn-xs" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除">削除</button>
+                    </div>
+                  `).join("")}
+                </div>
+                <div class="b05-add-opt-row">
+                  <button type="button" class="btn-secondary btn-xs" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
+                  <span class="form-hint-text">${canAddOpt ? "最大8個まで追加できます" : "選択肢の上限（8個）に達しています"}</span>
+                </div>
+              </div>
+            `}
+          </div>
+        `;
+      }).join("");
+
+      if (addBtn) addBtn.disabled = b05Questions.length >= 9;
+      if (limitNote) {
+        limitNote.textContent = b05Questions.length >= 9
+          ? "独自設問の上限（9問：Q2〜Q10）に達しています"
+          : `現在 ${b05Questions.length} / 9 問（Q2〜Q10まで追加可能）`;
+      }
+      updateSummary();
+    };
+
+    const collectPayload = () => {
+      const selectedOpt = storeSelect.selectedOptions?.[0];
+      const endsVal = endsInput.value ? new Date(endsInput.value).toISOString() : null;
+      return {
+        tenancyId: storeSelect.value,
+        propId: selectedOpt?.dataset?.propId || "",
+        storeName: selectedOpt?.dataset?.storeName || "",
+        sourceTemplateId: srcTplInput.value || null,
+        title: titleInput.value,
+        description: descInput.value,
+        rewardCouponId: couponSelect.value || null,
+        endsAt: endsVal,
+        questions: b05Questions.map((q, idx) => ({
+          id: q.id,
+          questionNo: idx + 2,
+          questionText: q.questionText,
+          answerKind: q.answerKind,
+          isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
+          options: q.answerKind === "SINGLE" ? q.options : []
+        }))
+      };
+    };
+
+    const submitSurvey = (goPreview) => {
+      errorBox.hidden = true;
+      errorBox.textContent = "";
+      const payload = collectPayload();
+      const editingId = idInput.value.trim();
+      const res = editingId
+        ? SurveyRepository.updateSurvey(editingId, payload)
+        : SurveyRepository.createSurvey(payload);
+
+      if (!res || !res.success) {
+        errorBox.textContent = res?.message || "入力内容をご確認のうえ、もう一度お試しください。";
+        errorBox.hidden = false;
+        errorBox.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+        const firstInvalid = formEl.querySelector(":invalid");
+        if (firstInvalid) firstInvalid.focus();
+        return;
+      }
+
+      b05LoadedKey = null;
+      if (goPreview) {
+        showToast("下書きを保存しました。公開前プレビューを開きます");
+        window.location.href = surveyUrl("s24", { id: res.survey.id });
+      } else {
+        showToast("アンケートを下書き保存しました");
+        window.location.href = surveyUrl("b04");
+      }
+    };
+
+    if (formEl.dataset.bound !== "true") {
+      formEl.dataset.bound = "true";
+
+      titleInput.addEventListener("input", updateTitleCounter);
+      storeSelect.addEventListener("change", updateSummary);
+      couponSelect.addEventListener("change", updateSummary);
+
+      const qContainer = document.getElementById("b05-questions-container");
+      qContainer.addEventListener("input", (e) => {
+        const qText = e.target.closest("[data-q-text]");
+        if (qText) {
+          const idx = Number(qText.getAttribute("data-q-text"));
+          if (b05Questions[idx]) b05Questions[idx].questionText = qText.value;
+          return;
+        }
+        const optInput = e.target.closest("[data-opt-q]");
+        if (optInput) {
+          const qIdx = Number(optInput.getAttribute("data-opt-q"));
+          const oIdx = Number(optInput.getAttribute("data-opt-i"));
+          if (b05Questions[qIdx]?.options?.[oIdx]) {
+            b05Questions[qIdx].options[oIdx].optionText = optInput.value;
+          }
+        }
+      });
+
+      qContainer.addEventListener("change", (e) => {
+        const kindRadio = e.target.closest("[data-q-kind]");
+        if (kindRadio) {
+          const qIdx = Number(kindRadio.getAttribute("data-q-kind"));
+          const nextKind = kindRadio.value === "TEXT" ? "TEXT" : "SINGLE";
+          const q = b05Questions[qIdx];
+          if (!q) return;
+          q.answerKind = nextKind;
+          if (nextKind === "TEXT") {
+            q.isRequired = false;
+          } else if (!Array.isArray(q.options) || q.options.length < 2) {
+            q.options = [
+              { id: `opt-${Date.now()}-1`, optionText: "" },
+              { id: `opt-${Date.now()}-2`, optionText: "" }
+            ];
+          }
+          renderQuestions();
+          return;
+        }
+        const reqChk = e.target.closest("[data-q-required]");
+        if (reqChk) {
+          const qIdx = Number(reqChk.getAttribute("data-q-required"));
+          if (b05Questions[qIdx] && b05Questions[qIdx].answerKind === "SINGLE") {
+            b05Questions[qIdx].isRequired = reqChk.checked;
+            updateSummary();
+          }
+        }
+      });
+
+      qContainer.addEventListener("click", (e) => {
+        const moveBtn = e.target.closest("[data-q-move]");
+        if (moveBtn) {
+          const card = moveBtn.closest("[data-q-index]");
+          const idx = Number(card?.getAttribute("data-q-index"));
+          const delta = Number(moveBtn.getAttribute("data-q-move"));
+          const targetIdx = idx + delta;
+          if (idx >= 0 && targetIdx >= 0 && targetIdx < b05Questions.length) {
+            const [item] = b05Questions.splice(idx, 1);
+            b05Questions.splice(targetIdx, 0, item);
+            renderQuestions();
+          }
+          return;
+        }
+        const rmQBtn = e.target.closest("[data-q-remove]");
+        if (rmQBtn) {
+          const idx = Number(rmQBtn.getAttribute("data-q-remove"));
+          b05Questions.splice(idx, 1);
+          renderQuestions();
+          return;
+        }
+        const addOptBtn = e.target.closest("[data-opt-add]");
+        if (addOptBtn) {
+          const qIdx = Number(addOptBtn.getAttribute("data-opt-add"));
+          const q = b05Questions[qIdx];
+          if (q && q.options.length < 8) {
+            q.options.push({ id: `opt-${Date.now()}-${q.options.length + 1}`, optionText: "" });
+            renderQuestions();
+          }
+          return;
+        }
+        const rmOptBtn = e.target.closest("[data-opt-remove]");
+        if (rmOptBtn) {
+          const [qIdxStr, oIdxStr] = rmOptBtn.getAttribute("data-opt-remove").split(":");
+          const q = b05Questions[Number(qIdxStr)];
+          if (q && q.options.length > 2) {
+            q.options.splice(Number(oIdxStr), 1);
+            renderQuestions();
+          }
+        }
+      });
+
+      document.getElementById("b05-add-question-btn")?.addEventListener("click", () => {
+        if (b05Questions.length >= 9) return;
+        b05Questions.push(makeEmptyQuestion("SINGLE"));
+        renderQuestions();
+      });
+
+      document.getElementById("b05-apply-template-btn")?.addEventListener("click", () => {
+        const tplId = tplSelect.value;
+        if (!tplId) {
+          showToast("先にテンプレートを選択してください");
+          tplSelect.focus();
+          return;
+        }
+        const tpl = SurveyRepository.getTemplates().find(t => t.id === tplId);
+        if (!tpl) return;
+
+        const applyNow = () => {
+          srcTplInput.value = tpl.id;
+          if (!titleInput.value.trim()) titleInput.value = tpl.title;
+          if (!descInput.value.trim()) descInput.value = tpl.description;
+          b05Questions = tpl.questions.map(q => ({
+            id: `q-${Date.now()}-${q.questionNo}`,
+            questionText: q.questionText,
+            answerKind: q.answerKind,
+            isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
+            options: (q.options || []).map((o, i) => ({
+              id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`,
+              optionText: o.optionText
+            }))
+          }));
+          updateTitleCounter();
+          renderQuestions();
+          showToast(`テンプレート「${tpl.industryLabel}」を適用しました`);
+        };
+
+        const hasExistingInput = b05Questions.some(q => q.questionText.trim());
+        if (hasExistingInput) {
+          openConfirmDialog({
+            id: "b05-apply-template-dialog",
+            title: "入力中の設問をテンプレートで置き換えますか？",
+            subtitle: `選択テンプレート: ${tpl.title}`,
+            desc: "現在編集中の独自設問リストは、選択した業種別テンプレートの内容に置き換わります。",
+            confirmLabel: "テンプレートを適用",
+            onConfirm: applyNow
+          });
+        } else {
+          applyNow();
+        }
+      });
+
+      document.getElementById("b05-save-draft-btn")?.addEventListener("click", () => submitSurvey(false));
+      formEl.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitSurvey(true);
+      });
+    }
+
+    updateTitleCounter();
+    renderQuestions();
+    return true;
+  }
+
+  // =========================================================================
+  // S24: アンケート公開前確認・プレビュー
+  // =========================================================================
+  function hydrateS24(params = {}) {
+    if (!document.getElementById("s24-section")) return false;
+    showRoleNotice("s24-role-notice", "s24-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const surveyId = String(params.id || "").trim();
+    const survey = surveyId ? SurveyRepository.getSurveyById(surveyId) : SurveyRepository.getSurveys()[0];
+    const notFoundEl = document.getElementById("s24-not-found");
+    const contentEl = document.getElementById("s24-content");
+
+    if (!survey) {
+      notFoundEl.hidden = false;
+      contentEl.hidden = true;
+      return true;
+    }
+
+    notFoundEl.hidden = true;
+    contentEl.hidden = false;
+
+    const badge = statusBadgeMeta(survey.surveyStatus);
+    const badgeEl = document.getElementById("s24-status-badge");
+    if (badgeEl) {
+      badgeEl.className = `badge-status ${badge.cls}`;
+      badgeEl.textContent = badge.label;
+    }
+
+    const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+    const phoneEl = document.getElementById("s24-phone-preview");
+    if (phoneEl) {
+      const questionsHtml = (survey.questions || []).map((q) => {
+        if (q.answerKind === "SINGLE") {
+          return `
+            <div class="s24-preview-q">
+              <div class="s24-preview-q-title">
+                Q${q.questionNo}. ${escapeHtml(q.questionText)}
+                ${q.isRequired ? '<span class="req-mark">*必須</span>' : '<span class="opt-mark">（任意）</span>'}
+              </div>
+              <div class="s24-preview-options">
+                ${(q.options || []).map(o => `<div class="s24-preview-opt">○ ${escapeHtml(o.optionText)}</div>`).join("")}
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="s24-preview-q">
+            <div class="s24-preview-q-title">
+              Q${q.questionNo}. ${escapeHtml(q.questionText)} <span class="opt-mark">（任意・自由記述）</span>
+            </div>
+            <div class="s24-preview-opt">自由記述入力欄（最大1000文字）</div>
+          </div>
+        `;
+      }).join("");
+
+      phoneEl.innerHTML = `
+        <div class="s24-preview-head">
+          <div class="s24-preview-store">${escapeHtml(survey.storeName)}</div>
+          <h3 class="s24-preview-title">${escapeHtml(survey.title)}</h3>
+          ${survey.description ? `<p class="s24-preview-desc">${escapeHtml(survey.description)}</p>` : ""}
+          ${coupon ? `<div class="apply-summary-pill is-replied">回答特典: ${escapeHtml(coupon.discountValue)}クーポン</div>` : ""}
+        </div>
+        <div class="s24-preview-q">
+          <div class="s24-preview-q-title">Q1. 本日の総合満足度をお聞かせください <span class="req-mark">*必須</span></div>
+          <div class="s24-preview-opt">★ 1 〜 ★ 5 の5段階星評価（未選択から選択）</div>
+        </div>
+        ${questionsHtml}
+      `;
+    }
+
+    const metaDl = document.getElementById("s24-meta-dl");
+    if (metaDl) {
+      metaDl.innerHTML = `
+        <div><dt>対象店舗</dt><dd>${escapeHtml(survey.storeName)}</dd></div>
+        <div><dt>タイトル</dt><dd>${escapeHtml(survey.title)}</dd></div>
+        <div><dt>設問構成</dt><dd>Q1満足度 ＋ 独自 ${survey.questions?.length || 0} 問</dd></div>
+        <div><dt>現在の状態</dt><dd>${escapeHtml(badge.label)}</dd></div>
+        <div><dt>受付期間</dt><dd>${escapeHtml(formatPeriodText(survey))}</dd></div>
+      `;
+    }
+
+    const settingsBox = document.getElementById("s24-publish-settings");
+    const endsInput = document.getElementById("s24-ends-at");
+    const endsError = document.getElementById("s24-ends-error");
+    const couponSelect = document.getElementById("s24-coupon-select");
+    const lockWarn = document.getElementById("s24-lock-warning");
+    const publishedBox = document.getElementById("s24-already-published-box");
+    const actionsEl = document.getElementById("s24-actions");
+
+    const isDraft = survey.surveyStatus === "DRAFT";
+    settingsBox.hidden = !isDraft;
+    lockWarn.hidden = !isDraft;
+    publishedBox.hidden = isDraft;
+
+    if (isDraft) {
+      endsInput.value = toDatetimeLocalValue(survey.endsAt);
+      endsInput.classList.remove("user-invalid-fallback");
+      endsInput.setAttribute("aria-invalid", "false");
+      if (endsError) endsError.style.display = "none";
+
+      couponSelect.replaceChildren();
+      const noneOpt = document.createElement("option");
+      noneOpt.value = "";
+      noneOpt.textContent = "お礼クーポンを設定しない";
+      couponSelect.appendChild(noneOpt);
+      SurveyRepository.getCoupons().forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = `${c.title}（${c.discountValue}）`;
+        couponSelect.appendChild(opt);
+      });
+      couponSelect.value = survey.rewardCouponId || "";
+
+      actionsEl.innerHTML = `
+        <button type="button" id="s24-publish-btn" class="btn-primary">公開してQRコードを発行する</button>
+        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b05", { id: survey.id }))}">内容を修正する</a>
+        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+      `;
+
+      document.getElementById("s24-publish-btn")?.addEventListener("click", () => {
+        const endsIso = endsInput.value ? new Date(endsInput.value).toISOString() : null;
+        if (endsIso && Date.parse(endsIso) <= Date.now()) {
+          endsInput.classList.add("user-invalid-fallback");
+          endsInput.setAttribute("aria-invalid", "true");
+          if (endsError) endsError.style.display = "block";
+          endsInput.focus();
+          return;
+        }
+        endsInput.classList.remove("user-invalid-fallback");
+        endsInput.setAttribute("aria-invalid", "false");
+        if (endsError) endsError.style.display = "none";
+
+        openConfirmDialog({
+          id: "s24-publish-confirm-dialog",
+          title: "アンケートを公開してQRコードを発行しますか？",
+          subtitle: `${survey.storeName} / ${survey.title}`,
+          desc: "公開確定後は設問・選択肢・タイトルの編集ができなくなります。よろしければ「公開を確定する」を押してください。",
+          confirmLabel: "公開を確定する",
+          onConfirm: () => {
+            const res = SurveyRepository.publishSurvey(survey.id, {
+              endsAt: endsIso,
+              rewardCouponId: couponSelect.value || null
+            });
+            if (!res?.success) {
+              showToast(res?.message || "公開に失敗しました");
+              return;
+            }
+            showToast("アンケートを公開し、店内掲示用QRコードを発行しました");
+            window.location.href = surveyUrl("b06", { id: survey.id });
+          }
+        });
+      });
+    } else {
+      publishedBox.textContent = survey.surveyStatus === "OPEN"
+        ? "このアンケートはすでに公開中です。店内掲示用QRコードの印刷や集計結果を確認できます。"
+        : "このアンケートは受付終了済みです。集計結果画面で回答データを確認できます。";
+
+      actionsEl.innerHTML = `
+        ${survey.surveyStatus === "OPEN" ? `<a class="btn-primary" href="${escapeHtml(surveyUrl("b06", { id: survey.id }))}">店内掲示用QRを開く</a>` : ""}
+        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b07", { id: survey.id }))}">集計結果を見る</a>
+        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+      `;
+    }
+    return true;
+  }
+
+  // =========================================================================
+  // B06 (S25): 店内掲示用QR
+  // =========================================================================
+  function hydrateB06(params = {}) {
+    if (!document.getElementById("b06-section")) return false;
+    showRoleNotice("b06-role-notice", "b06-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const surveyId = String(params.id || "").trim();
+    const survey = surveyId
+      ? SurveyRepository.getSurveyById(surveyId)
+      : (SurveyRepository.getSurveys().find(s => s.surveyStatus === "OPEN") || SurveyRepository.getSurveys()[0]);
+
+    const notFoundEl = document.getElementById("b06-not-found");
+    const draftGateEl = document.getElementById("b06-draft-gate");
+    const contentEl = document.getElementById("b06-content");
+
+    if (!survey) {
+      notFoundEl.hidden = false;
+      draftGateEl.hidden = true;
+      contentEl.hidden = true;
+      return true;
+    }
+
+    if (survey.surveyStatus === "DRAFT") {
+      notFoundEl.hidden = true;
+      draftGateEl.hidden = false;
+      contentEl.hidden = true;
+      const previewLink = document.getElementById("b06-to-preview-link");
+      const editLink = document.getElementById("b06-to-edit-link");
+      if (previewLink) previewLink.href = surveyUrl("s24", { id: survey.id });
+      if (editLink) editLink.href = surveyUrl("b05", { id: survey.id });
+      return true;
+    }
+
+    notFoundEl.hidden = true;
+    draftGateEl.hidden = true;
+    contentEl.hidden = false;
+
+    const badge = statusBadgeMeta(survey.surveyStatus);
+    const badgeEl = document.getElementById("b06-status-badge");
+    if (badgeEl) {
+      badgeEl.className = `badge-status ${badge.cls}`;
+      badgeEl.textContent = badge.label;
+    }
+
+    const closedNotice = document.getElementById("b06-closed-notice");
+    if (closedNotice) closedNotice.hidden = survey.surveyStatus !== "CLOSED";
+
+    const relativeAnswerPath = surveyUrl("r03", {
+      id: survey.id,
+      ...(survey.qrToken ? { token: survey.qrToken } : {})
+    });
+    const origin = (window.location?.origin && window.location.origin !== "null")
+      ? window.location.origin
+      : "https://machiriku.utsunomiya.local";
+    const absoluteAnswerUrl = `${origin}${relativeAnswerPath}`;
+
+    setText("b06-pop-store", survey.storeName);
+    setText("b06-pop-survey-title", survey.title);
+    setText("b06-pop-period", formatPeriodText(survey));
+    setText("b06-pop-url-text", `回答URL: ${absoluteAnswerUrl}`);
+
+    const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+    setText("b06-pop-incentive", coupon
+      ? `ご回答お礼: ${coupon.discountValue} クーポン進呈（${coupon.title}）`
+      : "いただいたご感想は今後のお店づくりに大切に活かします");
+
+    renderQrInto("b06-qr-container", absoluteAnswerUrl, `${survey.storeName} 来店アンケートQRコード`);
+
+    const openAnswerLink = document.getElementById("b06-open-answer-link");
+    const openResultLink = document.getElementById("b06-open-result-link");
+    if (openAnswerLink) openAnswerLink.href = relativeAnswerPath;
+    if (openResultLink) openResultLink.href = surveyUrl("b07", { id: survey.id });
+
+    const printBtn = document.getElementById("b06-print-btn");
+    if (printBtn && printBtn.dataset.bound !== "true") {
+      printBtn.dataset.bound = "true";
+      printBtn.addEventListener("click", () => window.print());
+    }
+
+    const copyBtn = document.getElementById("b06-copy-url-btn");
+    if (copyBtn) {
+      copyBtn.onclick = async () => {
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(absoluteAnswerUrl);
+            showToast("回答用URLをクリップボードにコピーしました");
+          } else {
+            showToast(absoluteAnswerUrl);
+          }
+        } catch (_) {
+          showToast("URLをコピーできませんでした");
+        }
+      };
+    }
+
+    return true;
+  }
+
+  // =========================================================================
+  // R03 (S26): 来店後アンケート回答
+  // =========================================================================
+  const STAR_LABELS = {
+    1: "不満",
+    2: "やや不満",
+    3: "ふつう",
+    4: "満足",
+    5: "とても満足"
+  };
+
+  function hydrateR03(params = {}) {
+    if (!document.getElementById("r03-section")) return false;
+    showRoleNotice("r03-role-notice", "r03-role-switch-btn", ["resident"], "地域住民", "resident");
+
+    const surveyId = String(params.id || "").trim();
+    const token = String(params.token || "").trim();
+    const survey = surveyId
+      ? SurveyRepository.getSurveyById(surveyId)
+      : (SurveyRepository.getSurveys().find(s => s.surveyStatus === "OPEN") || SurveyRepository.getSurveys()[0]);
+
+    const statusCard = document.getElementById("r03-status-card");
+    const completeCard = document.getElementById("r03-complete-card");
+    const formCard = document.getElementById("r03-form-card");
+
+    const showBlocked = (title, desc) => {
+      statusCard.hidden = false;
+      completeCard.hidden = true;
+      formCard.hidden = true;
+      setText("r03-status-title", title);
+      setText("r03-status-desc", desc);
+    };
+
+    if (!survey) {
+      showBlocked("アンケートが見つかりません", "指定されたアンケートは存在しないか、現在ご利用いただけません。");
+      return true;
+    }
+    if (survey.surveyStatus === "DRAFT") {
+      showBlocked("このアンケートは公開準備中です", "店舗側での公開確定後にご回答いただけます。しばらくお待ちください。");
+      return true;
+    }
+    if (survey.surveyStatus === "CLOSED" || (survey.endsAt && Date.now() > Date.parse(survey.endsAt))) {
+      showBlocked("このアンケートの回答受付は終了しました", "ご協力ありがとうございました。受付期間が終了したため、現在は回答できません。");
+      return true;
+    }
+    if (token && survey.qrToken && token !== survey.qrToken) {
+      showBlocked("QRコードの有効性が確認できませんでした", "店頭に掲示されている最新のQRコードを再度お読み取りください。");
+      return true;
+    }
+
+    const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+
+    const showComplete = (isJustSubmitted) => {
+      statusCard.hidden = true;
+      formCard.hidden = true;
+      completeCard.hidden = false;
+      setText("r03-complete-title", isJustSubmitted ? "ご回答ありがとうございました" : "このアンケートは回答済みです");
+      setText("r03-complete-desc", isJustSubmitted
+        ? `『${survey.storeName}』へのご感想を送信しました。`
+        : "来店アンケートへのご回答は1アカウントにつき1回までとなります。");
+
+      const couponBox = document.getElementById("r03-complete-coupon-box");
+      const walletLink = document.getElementById("r03-coupon-wallet-link");
+      if (coupon && couponBox && walletLink) {
+        couponBox.hidden = false;
+        walletLink.hidden = false;
+        couponBox.innerHTML = `
+          <div class="coupon-ticket-card">
+            <div class="coupon-ticket-left">
+              <div class="coupon-discount-val">${escapeHtml(coupon.discountValue)}</div>
+              <div>${escapeHtml(coupon.typeLabel || "特典")}</div>
+            </div>
+            <div class="coupon-ticket-notch"></div>
+            <div class="coupon-ticket-right">
+              <div>
+                <h3 class="coupon-title">${escapeHtml(coupon.title)}</h3>
+                <div class="coupon-store-name">${escapeHtml(coupon.storeName)}</div>
+                <p class="form-hint-text">条件: ${escapeHtml(coupon.condition || "店頭スタッフにご提示ください")}</p>
+              </div>
+              <div class="form-hint-text">有効期限: 〜${escapeHtml(coupon.expireDate || "")}</div>
+            </div>
+          </div>
+        `;
+      } else if (couponBox && walletLink) {
+        couponBox.hidden = true;
+        couponBox.replaceChildren();
+        walletLink.hidden = true;
+      }
+    };
+
+    if (SurveyRepository.hasAnswered(survey.id)) {
+      showComplete(false);
+      return true;
+    }
+
+    statusCard.hidden = true;
+    completeCard.hidden = true;
+    formCard.hidden = false;
+
+    setText("r03-store-name", survey.storeName);
+    setText("r03-survey-title", survey.title);
+    setText("r03-survey-desc", survey.description || "率直なご感想をお聞かせください。");
+
+    const rewardBanner = document.getElementById("r03-reward-banner");
+    if (rewardBanner) {
+      if (coupon) {
+        rewardBanner.hidden = false;
+        rewardBanner.textContent = `回答特典：回答完了後に『${coupon.title}（${coupon.discountValue}）』を受け取れます。`;
+      } else {
+        rewardBanner.hidden = true;
+      }
+    }
+
+    const snap = SurveyRepository.getResidentSnapshotPreview();
+    setText("r03-snapshot-note", `※ 1アカウントにつき1回まで回答できます。回答時の住民属性（年代: ${snap.age} / 性別: ${snap.gender} / 居住市区町村: ${snap.municipality}）のみ匿名統計として記録し、番地や位置情報は記録しません。`);
+
+    const customWrap = document.getElementById("r03-custom-questions");
+    if (customWrap) {
+      customWrap.innerHTML = (survey.questions || []).map((q) => {
+        if (q.answerKind === "SINGLE") {
+          return `
+            <fieldset class="form-section-block form-fieldset-reset r03-q-block" data-r03-q="${escapeHtml(q.id)}" data-r03-required="${q.isRequired ? "true" : "false"}">
+              <legend class="form-block-title">
+                Q${q.questionNo}. ${escapeHtml(q.questionText)}
+                ${q.isRequired ? '<span class="req-mark">*必須</span>' : '<span class="opt-mark">（任意）</span>'}
+              </legend>
+              <div class="r03-option-stack">
+                ${(q.options || []).map((opt, idx) => `
+                  <label class="radio-inline-card" for="r03-q-${escapeHtml(q.id)}-opt-${idx}">
+                    <input id="r03-q-${escapeHtml(q.id)}-opt-${idx}" type="radio" name="q_${escapeHtml(q.id)}" value="${escapeHtml(opt.id)}" ${q.isRequired && idx === 0 ? "required" : ""}>
+                    <span>${escapeHtml(opt.optionText)}</span>
+                  </label>
+                `).join("")}
+              </div>
+              ${!q.isRequired ? `
+                <div class="r03-clear-choice-row">
+                  <button type="button" class="btn-secondary btn-xs" data-clear-radio="q_${escapeHtml(q.id)}">選択を解除</button>
+                </div>
+              ` : ""}
+              <div class="form-error-msg" hidden>Q${q.questionNo}の選択肢を1つお選びください。</div>
+            </fieldset>
+          `;
+        }
+        return `
+          <div class="r03-q-block" data-r03-q="${escapeHtml(q.id)}">
+            <label class="form-block-title" for="r03-text-${escapeHtml(q.id)}">
+              Q${q.questionNo}. ${escapeHtml(q.questionText)} <span class="opt-mark">（任意・自由記述）</span>
+            </label>
+            <textarea id="r03-text-${escapeHtml(q.id)}" name="q_${escapeHtml(q.id)}" class="form-control auto-grow-textarea" rows="3" maxlength="1000" placeholder="ご感想やご要望がありましたらご自由にお書きください（最大1000文字）"></textarea>
+          </div>
+        `;
+      }).join("");
+    }
+
+    const starFieldset = document.getElementById("r03-rating-fieldset");
+    const starPicker = document.getElementById("r03-star-picker");
+    const starInputs = Array.from(starPicker?.querySelectorAll('input[name="rating"]') || []);
+    const starLabels = Array.from(starPicker?.querySelectorAll(".survey-star-label") || []);
+    const ratingStatus = document.getElementById("r03-rating-status");
+    const ratingError = document.getElementById("r03-rating-error");
+
+    starInputs.forEach((inp) => { inp.checked = false; });
+
+    const syncStars = (hoverVal = 0) => {
+      const checked = starInputs.find(i => i.checked);
+      const selectedVal = checked ? Number(checked.value) : 0;
+      const activeVal = hoverVal > 0 ? hoverVal : selectedVal;
+
+      starLabels.forEach((lbl) => {
+        const starNum = Number(lbl.getAttribute("data-star"));
+        lbl.classList.toggle("is-filled", starNum <= activeVal);
+        lbl.classList.toggle("is-selected", selectedVal > 0 && starNum === selectedVal);
+      });
+
+      if (ratingStatus) {
+        if (selectedVal > 0) {
+          ratingStatus.textContent = `選択中: ★${selectedVal} / 5（${STAR_LABELS[selectedVal] || ""}）`;
+          ratingStatus.classList.add("is-chosen");
+        } else {
+          ratingStatus.textContent = "未選択（星を1つ選択してください）";
+          ratingStatus.classList.remove("is-chosen");
+        }
+      }
+
+      if (selectedVal > 0) {
+        starFieldset?.classList.remove("is-invalid");
+        if (ratingError) {
+          ratingError.hidden = true;
+          ratingError.style.display = "none";
+        }
+      }
+    };
+
+    syncStars(0);
+
+    if (starPicker && starPicker.dataset.bound !== "true") {
+      starPicker.dataset.bound = "true";
+      starPicker.addEventListener("change", () => syncStars(0));
+      starPicker.addEventListener("pointerover", (e) => {
+        const lbl = e.target.closest(".survey-star-label");
+        if (lbl) syncStars(Number(lbl.getAttribute("data-star")));
+      });
+      starPicker.addEventListener("pointerleave", () => syncStars(0));
+    }
+
+    if (customWrap && customWrap.dataset.bound !== "true") {
+      customWrap.dataset.bound = "true";
+      customWrap.addEventListener("click", (e) => {
+        const clr = e.target.closest("[data-clear-radio]");
+        if (clr) {
+          const name = clr.getAttribute("data-clear-radio");
+          customWrap.querySelectorAll(`input[name="${CSS.escape(name)}"]`).forEach((r) => { r.checked = false; });
+          return;
+        }
+        const block = e.target.closest("[data-r03-q]");
+        if (block && e.target.matches('input[type="radio"]')) {
+          block.classList.remove("is-invalid");
+          const msg = block.querySelector(".form-error-msg");
+          if (msg) {
+            msg.hidden = true;
+            msg.style.display = "none";
+          }
+        }
+      });
+    }
+
+    const formEl = document.getElementById("r03-answer-form");
+    const submitBtn = document.getElementById("r03-submit-btn");
+    if (submitBtn) submitBtn.disabled = false;
+
+    formEl.onsubmit = (e) => {
+      e.preventDefault();
+      let firstFocusTarget = null;
+
+      const checkedStar = starInputs.find(i => i.checked);
+      if (!checkedStar) {
+        starFieldset?.classList.add("is-invalid");
+        if (ratingError) {
+          ratingError.hidden = false;
+          ratingError.style.display = "block";
+        }
+        firstFocusTarget = starInputs[0];
+      }
+
+      const answersMap = {};
+      (survey.questions || []).forEach((q) => {
+        const block = customWrap?.querySelector(`[data-r03-q="${CSS.escape(q.id)}"]`);
+        if (q.answerKind === "SINGLE") {
+          const chosen = formEl.querySelector(`input[name="q_${CSS.escape(q.id)}"]:checked`);
+          if (!chosen && q.isRequired) {
+            block?.classList.add("is-invalid");
+            const msg = block?.querySelector(".form-error-msg");
+            if (msg) {
+              msg.hidden = false;
+              msg.style.display = "block";
+            }
+            if (!firstFocusTarget) {
+              firstFocusTarget = formEl.querySelector(`input[name="q_${CSS.escape(q.id)}"]`);
+            }
+          } else if (chosen) {
+            answersMap[q.id] = chosen.value;
+          }
+        } else {
+          const ta = document.getElementById(`r03-text-${q.id}`);
+          if (ta && ta.value.trim()) {
+            answersMap[q.id] = ta.value.trim();
+          }
+        }
+      });
+
+      if (firstFocusTarget) {
+        firstFocusTarget.focus();
+        showToast("未選択の必須項目をご確認ください");
+        return;
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      const res = SurveyRepository.submitResponse(survey.id, {
+        rating: Number(checkedStar.value),
+        token,
+        answers: answersMap
+      });
+
+      if (!res || !res.success) {
+        if (submitBtn) submitBtn.disabled = false;
+        showToast(res?.message || "回答を送信できませんでした");
+        if (res?.code === "ALREADY_ANSWERED") {
+          showComplete(false);
+        }
+        return;
+      }
+
+      showToast(res.rewardCouponId ? "ご回答ありがとうございました。クーポンを獲得しました" : "ご回答ありがとうございました");
+      showComplete(true);
+    };
+
+    return true;
+  }
+
+  // =========================================================================
+  // B07 (S27): 来店アンケート集計
+  // =========================================================================
+  let b07CrossAxis = "age";
+
+  function buildCrossRows(responses, axis) {
+    const groups = new Map();
+    const keyOrder = axis === "age"
+      ? ["10代", "20代", "30代", "40代", "50代", "60代以上", "未設定"]
+      : (axis === "gender" ? ["女性", "男性", "その他", "未回答"] : []);
+
+    keyOrder.forEach(k => groups.set(k, []));
+
+    responses.forEach((r) => {
+      let key;
+      if (axis === "age") key = r.ageGroupSnapshot || "未設定";
+      else if (axis === "gender") key = r.genderSnapshot || "未回答";
+      else key = r.municipalitySnapshot || "未設定";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    });
+
+    const entries = Array.from(groups.entries()).filter(([, list]) => list.length > 0);
+    if (axis === "municipality") {
+      entries.sort((a, b) => b[1].length - a[1].length);
+    }
+    return entries.map(([label, list]) => {
+      const count = list.length;
+      const avg = (list.reduce((s, r) => s + (Number(r.rating) || 0), 0) / count).toFixed(1);
+      const posRate = Math.round((list.filter(r => Number(r.rating) >= 4).length / count) * 100);
+      const share = Math.round((count / responses.length) * 1000) / 10;
+      return { label, count, share, avg, posRate };
+    });
+  }
+
+  function hydrateB07(params = {}) {
+    if (!document.getElementById("b07-section")) return false;
+    showRoleNotice("b07-role-notice", "b07-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const surveys = SurveyRepository.getSurveys();
+    const noSurveysEl = document.getElementById("b07-no-surveys");
+    const dashboardEl = document.getElementById("b07-dashboard");
+
+    if (!surveys.length) {
+      noSurveysEl.hidden = false;
+      dashboardEl.hidden = true;
+      return true;
+    }
+
+    noSurveysEl.hidden = true;
+    dashboardEl.hidden = false;
+
+    const selectEl = document.getElementById("b07-survey-select");
+    selectEl.replaceChildren();
+    surveys.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.storeName}｜${s.title}（${statusBadgeMeta(s.surveyStatus).label}）`;
+      selectEl.appendChild(opt);
+    });
+
+    const requestedId = String(params.id || "").trim();
+    const initialSurvey = (requestedId && surveys.find(s => s.id === requestedId))
+      || surveys.find(s => s.surveyStatus === "OPEN")
+      || surveys[0];
+    selectEl.value = initialSurvey.id;
+
+    const renderDashboard = (surveyId) => {
+      const survey = SurveyRepository.getSurveyById(surveyId) || surveys[0];
+      if (!survey) return;
+
+      const badge = statusBadgeMeta(survey.surveyStatus);
+      const badgeEl = document.getElementById("b07-status-badge");
+      if (badgeEl) {
+        badgeEl.className = `badge-status ${badge.cls}`;
+        badgeEl.textContent = badge.label;
+      }
+
+      const qrLink = document.getElementById("b07-link-qr");
+      const closeBtn = document.getElementById("b07-close-survey-btn");
+      if (qrLink) {
+        qrLink.href = surveyUrl("b06", { id: survey.id });
+        qrLink.hidden = survey.surveyStatus === "DRAFT";
+      }
+      if (closeBtn) {
+        closeBtn.hidden = survey.surveyStatus !== "OPEN";
+        closeBtn.onclick = () => {
+          openConfirmDialog({
+            id: "b07-close-dialog",
+            title: "アンケートの回答受付を終了しますか？",
+            subtitle: `${survey.storeName} / ${survey.title}`,
+            desc: "受付終了（CLOSED）にすると、店頭のQRコードから新規の回答を受け付けなくなります。",
+            confirmLabel: "受付を終了する",
+            confirmClass: "btn-secondary btn-danger-outline",
+            onConfirm: () => {
+              const res = SurveyRepository.closeSurvey(survey.id);
+              if (res?.success) showToast("アンケートの受付を終了しました");
+            }
+          });
+        };
+      }
+
+      setText("b07-period-note", `${survey.storeName} ／ ${formatPeriodText(survey)}`);
+
+      const responses = survey.responses || [];
+      const count = responses.length;
+      const avg = count > 0 ? Number(survey.ratingAvg).toFixed(1) : "—";
+      const posCount = responses.filter(r => Number(r.rating) >= 4).length;
+      const posRate = count > 0 ? `${Math.round((posCount / count) * 100)}%` : "—";
+
+      setText("b07-kpi-count", count);
+      setText("b07-kpi-store", survey.storeName);
+      setText("b07-kpi-avg", avg);
+      setText("b07-kpi-positive", posRate);
+      setText("b07-kpi-positive-sub", count > 0 ? `${posCount} / ${count} 件が高評価` : "回答が集まると表示されます");
+
+      const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+      if (coupon) {
+        const rate = coupon.issuedCount > 0 ? `${Math.round((coupon.usedCount / coupon.issuedCount) * 100)}%` : "0%";
+        setText("b07-kpi-coupon", rate);
+        setText("b07-kpi-coupon-sub", `${coupon.discountValue}｜利用 ${coupon.usedCount} / 配布 ${coupon.issuedCount} 枚`);
+      } else {
+        setText("b07-kpi-coupon", "未設定");
+        setText("b07-kpi-coupon-sub", "お礼クーポンなし");
+      }
+
+      const zeroEl = document.getElementById("b07-zero-responses");
+      const chartsEl = document.getElementById("b07-charts-area");
+      if (count === 0) {
+        zeroEl.hidden = false;
+        chartsEl.hidden = true;
+        const zeroQr = document.getElementById("b07-zero-qr-link");
+        const zeroAns = document.getElementById("b07-zero-answer-link");
+        if (zeroQr) {
+          zeroQr.href = survey.surveyStatus === "DRAFT"
+            ? surveyUrl("s24", { id: survey.id })
+            : surveyUrl("b06", { id: survey.id });
+          zeroQr.textContent = survey.surveyStatus === "DRAFT" ? "公開前プレビューを開く" : "店内掲示用QRを開く";
+        }
+        if (zeroAns) {
+          zeroAns.hidden = survey.surveyStatus !== "OPEN";
+          zeroAns.href = surveyUrl("r03", { id: survey.id, ...(survey.qrToken ? { token: survey.qrToken } : {}) });
+        }
+        return;
+      }
+
+      zeroEl.hidden = true;
+      chartsEl.hidden = false;
+
+      // 1. 5段階満足度分布
+      const distEl = document.getElementById("b07-rating-dist");
+      if (distEl) {
+        distEl.innerHTML = [5, 4, 3, 2, 1].map((star) => {
+          const c = responses.filter(r => Number(r.rating) === star).length;
+          const pct = Math.round((c / count) * 100);
+          return `
+            <div class="b07-dist-row">
+              <span class="b07-dist-label">★${star} ${STAR_LABELS[star]}</span>
+              <div class="b07-dist-track"><div class="b07-dist-fill" style="width:${pct}%;"></div></div>
+              <span class="b07-dist-count">${c}件 (${pct}%)</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      // 2. 属性構成チップ
+      const demoEl = document.getElementById("b07-demo-summary");
+      if (demoEl) {
+        const renderChips = (title, rows) => `
+          <div>
+            <div class="b07-demo-group-title">${escapeHtml(title)}</div>
+            <div class="b07-demo-chips">
+              ${rows.map(row => `<span class="qual-badge">${escapeHtml(row.label)}: ${row.count}件（${row.share}%）</span>`).join("")}
+            </div>
+          </div>
+        `;
+        demoEl.innerHTML =
+          renderChips("年代構成", buildCrossRows(responses, "age")) +
+          renderChips("性別構成", buildCrossRows(responses, "gender")) +
+          renderChips("居住市区町村", buildCrossRows(responses, "municipality"));
+      }
+
+      // 3. 設問別集計
+      const qResultsEl = document.getElementById("b07-questions-results");
+      if (qResultsEl) {
+        if (!survey.questions?.length) {
+          qResultsEl.innerHTML = '<p class="sample-note">独自設問は設定されていません（Q1 総合満足度のみ）。</p>';
+        } else {
+          qResultsEl.innerHTML = survey.questions.map((q) => {
+            if (q.answerKind === "SINGLE") {
+              const qAnswers = responses
+                .map(r => (r.answers || []).find(a => a.questionId === q.id && a.optionId))
+                .filter(Boolean);
+              const answeredTotal = qAnswers.length;
+              return `
+                <div class="b07-q-result-card">
+                  <div class="b07-q-result-head">
+                    <div class="b07-q-result-title">Q${q.questionNo}. ${escapeHtml(q.questionText)}</div>
+                    <span class="qual-badge">単一選択式・有効回答 ${answeredTotal} 件</span>
+                  </div>
+                  <div class="b07-dist-list">
+                    ${(q.options || []).map((opt) => {
+                      const c = qAnswers.filter(a => a.optionId === opt.id).length;
+                      const pct = answeredTotal > 0 ? Math.round((c / answeredTotal) * 100) : 0;
+                      return `
+                        <div class="b07-dist-row">
+                          <span class="b07-dist-label">${escapeHtml(opt.optionText)}</span>
+                          <div class="b07-dist-track"><div class="b07-dist-fill" style="width:${pct}%;"></div></div>
+                          <span class="b07-dist-count">${c}件 (${pct}%)</span>
+                        </div>
+                      `;
+                    }).join("")}
+                  </div>
+                </div>
+              `;
+            }
+
+            const textEntries = responses
+              .map((r) => {
+                const ans = (r.answers || []).find(a => a.questionId === q.id && a.textAnswer);
+                return ans ? { response: r, text: ans.textAnswer } : null;
+              })
+              .filter(Boolean);
+
+            return `
+              <div class="b07-q-result-card">
+                <div class="b07-q-result-head">
+                  <div class="b07-q-result-title">Q${q.questionNo}. ${escapeHtml(q.questionText)}</div>
+                  <span class="qual-badge">自由記述・${textEntries.length} 件</span>
+                </div>
+                ${textEntries.length ? textEntries.map(({ response, text }) => {
+                  const meta = [
+                    response.ageGroupSnapshot || "年代未設定",
+                    response.genderSnapshot || "性別未回答",
+                    response.municipalitySnapshot || "市区町村未設定"
+                  ].join(" / ");
+                  return `
+                    <div class="quote-bubble">
+                      <div class="quote-meta">
+                        <span class="response-score">満足度 ★${Number(response.rating)}</span>
+                        <span>${escapeHtml(meta)} ・ ${escapeHtml(formatDateTime(response.respondedAt))}</span>
+                      </div>
+                      <p>${escapeHtml(text)}</p>
+                    </div>
+                  `;
+                }).join("") : '<p class="sample-note">この設問への自由記述コメントはまだありません。</p>'}
+              </div>
+            `;
+          }).join("");
+        }
+      }
+
+      // 4. 属性別クロス集計テーブル
+      const renderCrossTable = () => {
+        const axisMeta = {
+          age: { col: "年代", caption: "年代別の来店アンケート回答数・平均満足度・構成比" },
+          gender: { col: "性別", caption: "性別別の来店アンケート回答数・平均満足度・構成比" },
+          municipality: { col: "居住市区町村", caption: "居住市区町村別の来店アンケート回答数・平均満足度・構成比" }
+        }[b07CrossAxis] || { col: "属性", caption: "属性別クロス集計" };
+
+        setText("b07-cross-col-label", axisMeta.col);
+        setText("b07-cross-caption", axisMeta.caption);
+
+        const rows = buildCrossRows(responses, b07CrossAxis);
+        const tbody = document.getElementById("b07-cross-tbody");
+        if (!tbody) return;
+        tbody.innerHTML = rows.map(row => `
+          <tr>
+            <th scope="row">${escapeHtml(row.label)}</th>
+            <td>${row.count} 件</td>
+            <td>${row.share}%</td>
+            <td><strong>${row.avg}</strong> / 5.0</td>
+            <td>${row.posRate}%</td>
+          </tr>
+        `).join("");
+      };
+
+      const crossTabs = document.getElementById("b07-cross-tabs");
+      if (crossTabs) {
+        crossTabs.querySelectorAll("[data-b07-axis]").forEach((btn) => {
+          btn.setAttribute("aria-selected", String(btn.getAttribute("data-b07-axis") === b07CrossAxis));
+        });
+        crossTabs.onclick = (e) => {
+          const btn = e.target.closest("[data-b07-axis]");
+          if (!btn) return;
+          b07CrossAxis = btn.getAttribute("data-b07-axis") || "age";
+          crossTabs.querySelectorAll("[data-b07-axis]").forEach((b) => {
+            b.setAttribute("aria-selected", String(b === btn));
+          });
+          renderCrossTable();
+        };
+      }
+
+      renderCrossTable();
+    };
+
+    selectEl.onchange = () => {
+      renderDashboard(selectEl.value);
+    };
+
+    renderDashboard(selectEl.value);
+    return true;
+  }
+
+  function hydrate(screenId, params = {}) {
+    switch (String(screenId || "").toLowerCase()) {
+      case "s22":
+      case "b04":
+        return hydrateB04(params);
+      case "s23":
+      case "b05":
+        return hydrateB05(params);
+      case "s24":
+        return hydrateS24(params);
+      case "s25":
+      case "b06":
+        return hydrateB06(params);
+      case "s26":
+      case "r03":
+        return hydrateR03(params);
+      case "s27":
+      case "b07":
+        return hydrateB07(params);
+      default:
+        return false;
+    }
+  }
+
+  function supports(screenId) {
+    return Object.prototype.hasOwnProperty.call(SURVEY_ROUTES, String(screenId || "").toLowerCase());
+  }
+
+  return {
+    supports,
+    hydrate
+  };
+})();

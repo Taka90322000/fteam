@@ -96,7 +96,18 @@ window.MachirikuScreens = (function() {
     '#o06': '/property/edit.jsp',
     '#o07': '/property/edit-confirm.jsp',
     '#o08': '/property/delete-confirm.jsp',
-    '#o09': '/property/delete-complete.jsp'
+    '#o09': '/property/delete-complete.jsp',
+    '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
+    '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
+    '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',
+    '#b05': '/jp/machiriku/servlet/survey/SurveyAdd.action',
+    '#s24': '/jp/machiriku/servlet/survey/SurveyPreview.action',
+    '#s25': '/jp/machiriku/servlet/survey/SurveyQr.action',
+    '#b06': '/jp/machiriku/servlet/survey/SurveyQr.action',
+    '#s26': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+    '#r03': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+    '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
+    '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action'
   };
 
   function resolveScreenHref(rawHash) {
@@ -175,7 +186,7 @@ window.MachirikuScreens = (function() {
   }
 
   function businessReviews(user) {
-    const surveys = store.getState().surveys.filter(s => user?.activeSurveys?.includes(s.id));
+    const surveys = store.getState().surveys.filter(s => (s.surveyKind || 'POST_VISIT') === 'POST_VISIT' && user?.activeSurveys?.includes(s.id));
     const count = surveys.reduce((total, s) => total + (Number(s.responseCount) || 0), 0);
     const sum = surveys.reduce((total, s) => total + (Number(s.ratingAvg) || 0) * (Number(s.responseCount) || 0), 0);
     return { count, average: count ? (sum / count).toFixed(1) : '—' };

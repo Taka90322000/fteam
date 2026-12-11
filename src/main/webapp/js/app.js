@@ -159,7 +159,18 @@ window.MachirikuApp = (function() {
     o10: '/property/apply-detail.jsp',
     s13: '/matching/offer.jsp',
     s14: '/matching/contract.jsp',
-    s15: '/matching/opening-plan.jsp'
+    s15: '/matching/opening-plan.jsp',
+    s22: '/jp/machiriku/servlet/survey/SurveyManage.action',
+    b04: '/jp/machiriku/servlet/survey/SurveyManage.action',
+    s23: '/jp/machiriku/servlet/survey/SurveyAdd.action',
+    b05: '/jp/machiriku/servlet/survey/SurveyAdd.action',
+    s24: '/jp/machiriku/servlet/survey/SurveyPreview.action',
+    s25: '/jp/machiriku/servlet/survey/SurveyQr.action',
+    b06: '/jp/machiriku/servlet/survey/SurveyQr.action',
+    s26: '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+    r03: '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+    s27: '/jp/machiriku/servlet/survey/SurveyResult.action',
+    b07: '/jp/machiriku/servlet/survey/SurveyResult.action'
   };
 
   function resolveJspRoutePath(screenId, params = {}) {
@@ -530,6 +541,14 @@ window.MachirikuApp = (function() {
       return;
     }
 
+    if (fixedScreen && window.MachirikuSurveyPages && typeof window.MachirikuSurveyPages.supports === 'function' && window.MachirikuSurveyPages.supports(fixedScreen)) {
+      window.MachirikuSurveyPages.hydrate(fixedScreen, currentParams);
+      renderedScreenId = fixedScreen;
+      updateSubnavActive();
+      updateDocumentTitle();
+      return;
+    }
+
     if (fixedScreen && window.MachirikuPropertyPages && typeof window.MachirikuPropertyPages.hydrate === 'function') {
       window.MachirikuPropertyPages.hydrate(fixedScreen, currentParams);
       renderedScreenId = fixedScreen;
@@ -626,7 +645,18 @@ window.MachirikuApp = (function() {
     o10: '出店応募詳細 | マチリク',
     s13: '事業主への出店オファー | マチリク',
     s14: '契約成立・物件引渡し記録 | マチリク',
-    s15: '出店計画の作成・公開 | マチリク'
+    s15: '出店計画の作成・公開 | マチリク',
+    s22: '来店アンケート管理 | マチリク',
+    b04: '来店アンケート管理 | マチリク',
+    s23: '来店アンケート作成・編集 | マチリク',
+    b05: '来店アンケート作成・編集 | マチリク',
+    s24: 'アンケート公開前確認・プレビュー | マチリク',
+    s25: '店内掲示用QR | マチリク',
+    b06: '店内掲示用QR | マチリク',
+    s26: '来店後アンケート回答 | マチリク',
+    r03: '来店後アンケート回答 | マチリク',
+    s27: '来店アンケート集計 | マチリク',
+    b07: '来店アンケート集計 | マチリク'
   };
 
   function updateDocumentTitle() {
@@ -870,7 +900,15 @@ window.MachirikuApp = (function() {
       o01: 's11',
       o02: 's07',
       o03: 's09',
-      o04: 's12'
+      o04: 's12',
+      b04: 's22',
+      s23: 's22',
+      b05: 's22',
+      s24: 's22',
+      s25: 's22',
+      b06: 's22',
+      s27: 's22',
+      b07: 's22'
     };
     return aliases[activeScreen] === tabHashScreenId;
   }

@@ -3,7 +3,7 @@
   <jsp:param name="title" value="出店計画の作成・公開 | マチリク" />
   <jsp:param name="description" value="契約完了した店舗の開店予定日・進捗状況・住民へのメッセージを投稿して公開します。" />
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261126_matching_v13" />
+  <jsp:param name="assetVersion" value="20261211_survey_v1" />
 </jsp:include>
 
     <section id="s15-section" class="screen-view s15-view" data-screen="S15">
@@ -35,6 +35,7 @@
         <div class="analytics-quick-links">
           <a id="s15-link-progress" class="btn-secondary btn-sm" href="${pageContext.request.contextPath}/matching/progress.jsp">公開中の進捗ページを見る</a>
           <a id="s15-link-contract" class="btn-secondary btn-sm" href="${pageContext.request.contextPath}/matching/contract.jsp">契約・引渡し記録へ</a>
+          <a class="btn-secondary btn-sm" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyManage.action">来店アンケート管理へ</a>
         </div>
       </div>
 
@@ -201,5 +202,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261126_matching_v13" />
+  <jsp:param name="assetVersion" value="20261211_survey_v1" />
 </jsp:include>

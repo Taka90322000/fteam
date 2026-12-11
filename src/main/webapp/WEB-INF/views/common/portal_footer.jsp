@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261125_matching_v2";
+    assetVersion = "20261211_survey_v1";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -53,6 +53,8 @@
   if (requestedPropId == null) requestedPropId = "";
   String requestedAppId = request.getParameter("appId");
   if (requestedAppId == null) requestedAppId = "";
+  String requestedToken = request.getParameter("token");
+  if (requestedToken == null) requestedToken = "";
 
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 
@@ -65,6 +67,7 @@
   String jsonId = mapper.writeValueAsString(requestedId).replace("</", "<\\/");
   String jsonPropId = mapper.writeValueAsString(requestedPropId).replace("</", "<\\/");
   String jsonAppId = mapper.writeValueAsString(requestedAppId).replace("</", "<\\/");
+  String jsonToken = mapper.writeValueAsString(requestedToken).replace("</", "<\\/");
 %>
   </main>
   <footer class="site-footer">
@@ -128,11 +131,12 @@
   <script defer src="${pageContext.request.contextPath}/js/screens.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/property-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/matching-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
+  <script defer src="${pageContext.request.contextPath}/js/survey-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/app.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script>
     window.__MACHIRIKU_CONTEXT_PATH__ = "${pageContext.request.contextPath}";
     window.__MACHIRIKU_FIXED_SCREEN__ = <%= jsonScreenId %>;
-    window.__MACHIRIKU_FIXED_PARAMS__ = { id: <%= jsonId %>, propId: <%= jsonPropId %>, appId: <%= jsonAppId %> };
+    window.__MACHIRIKU_FIXED_PARAMS__ = { id: <%= jsonId %>, propId: <%= jsonPropId %>, appId: <%= jsonAppId %>, token: <%= jsonToken %> };
     document.addEventListener('DOMContentLoaded', function () {
       <% if (currentUser == null) { %>
         // セッション失効時や未ログイン時は、常にブラウザー内の実会員情報とログイン済みフラグを消去する。
@@ -213,7 +217,18 @@
         '#o10': '/property/apply-detail.jsp',
         '#s13': '/matching/offer.jsp',
         '#s14': '/matching/contract.jsp',
-        '#s15': '/matching/opening-plan.jsp'
+        '#s15': '/matching/opening-plan.jsp',
+        '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
+        '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
+        '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',
+        '#b05': '/jp/machiriku/servlet/survey/SurveyAdd.action',
+        '#s24': '/jp/machiriku/servlet/survey/SurveyPreview.action',
+        '#s25': '/jp/machiriku/servlet/survey/SurveyQr.action',
+        '#b06': '/jp/machiriku/servlet/survey/SurveyQr.action',
+        '#s26': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+        '#r03': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
+        '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
+        '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action'
       };
       function checkServletRedirect() {
         var rawHash = window.location.hash || '';
