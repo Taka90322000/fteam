@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261211_survey_v1";
+    assetVersion = "20261212_survey_v2";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -55,6 +55,12 @@
   if (requestedAppId == null) requestedAppId = "";
   String requestedToken = request.getParameter("token");
   if (requestedToken == null) requestedToken = "";
+  String requestedTenancyId = request.getParameter("tenancyId");
+  if (requestedTenancyId == null) requestedTenancyId = "";
+  String requestedTemplateId = request.getParameter("templateId");
+  if (requestedTemplateId == null) requestedTemplateId = "";
+  String requestedStatus = request.getParameter("status");
+  if (requestedStatus == null) requestedStatus = "";
 
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 
@@ -68,6 +74,10 @@
   String jsonPropId = mapper.writeValueAsString(requestedPropId).replace("</", "<\\/");
   String jsonAppId = mapper.writeValueAsString(requestedAppId).replace("</", "<\\/");
   String jsonToken = mapper.writeValueAsString(requestedToken).replace("</", "<\\/");
+  String jsonTenancyId = mapper.writeValueAsString(requestedTenancyId).replace("</", "<\\/");
+  String jsonTemplateId = mapper.writeValueAsString(requestedTemplateId).replace("</", "<\\/");
+  String jsonStatus = mapper.writeValueAsString(requestedStatus).replace("</", "<\\/");
+  String jsonAccountStatus = mapper.writeValueAsString(currentUser != null && currentUser.getAccountStatus() != null ? currentUser.getAccountStatus() : "").replace("</", "<\\/");
 %>
   </main>
   <footer class="site-footer">
@@ -136,7 +146,8 @@
   <script>
     window.__MACHIRIKU_CONTEXT_PATH__ = "${pageContext.request.contextPath}";
     window.__MACHIRIKU_FIXED_SCREEN__ = <%= jsonScreenId %>;
-    window.__MACHIRIKU_FIXED_PARAMS__ = { id: <%= jsonId %>, propId: <%= jsonPropId %>, appId: <%= jsonAppId %>, token: <%= jsonToken %> };
+    window.__MACHIRIKU_FIXED_PARAMS__ = { id: <%= jsonId %>, propId: <%= jsonPropId %>, appId: <%= jsonAppId %>, token: <%= jsonToken %>, tenancyId: <%= jsonTenancyId %>, templateId: <%= jsonTemplateId %>, status: <%= jsonStatus %> };
+    window.__MACHIRIKU_AUTH_STATE__ = { isAuthenticated: <%= currentUser != null ? "true" : "false" %>, isDemoSession: <%= isDemoSession ? "true" : "false" %>, sessionRole: <%= jsonUserRole %> };
     document.addEventListener('DOMContentLoaded', function () {
       <% if (currentUser == null) { %>
         // セッション失効時や未ログイン時は、常にブラウザー内の実会員情報とログイン済みフラグを消去する。
@@ -144,6 +155,9 @@
           if (window.sessionStorage) {
             window.sessionStorage.removeItem('machiriku_user_display_name');
             window.sessionStorage.removeItem('machiriku_onboarding');
+            <% if (!isDemoSession || isLoggedOut) { %>
+            window.sessionStorage.removeItem('machiriku_demo_role_seeded');
+            <% } %>
           }
           <% if (isLoggedOut) { %>
           if (window.localStorage) {
@@ -164,8 +178,17 @@
             window.MachirikuStore.setSessionUser(null);
           }
           <% if (isDemoSession) { %>
-          if (window.MachirikuStore && typeof window.MachirikuStore.setRole === 'function') {
-            window.MachirikuStore.setRole(<%= jsonUserRole %>);
+          // デモセッション開始時のみ初期ロールを反映し、以降のリロード・画面遷移ではユーザーが選んだロールを保持する
+          var demoRoleSeedKey = 'machiriku_demo_role_seeded';
+          var demoSessionRole = <%= jsonUserRole %>;
+          var seededRole = window.sessionStorage ? window.sessionStorage.getItem(demoRoleSeedKey) : null;
+          if (seededRole !== demoSessionRole) {
+            if (window.MachirikuStore && typeof window.MachirikuStore.setRole === 'function') {
+              window.MachirikuStore.setRole(demoSessionRole);
+            }
+            if (window.sessionStorage) {
+              window.sessionStorage.setItem(demoRoleSeedKey, demoSessionRole);
+            }
           }
           <% } %>
         } catch (_) {}
@@ -175,10 +198,12 @@
         }
         if (window.MachirikuStore && typeof MachirikuStore.setSessionUser === 'function') {
           var sessionProfile = {
+            <% if (currentUser.getUserId() > 0) { %>userId: <%= currentUser.getUserId() %>,<% } %>
             name: <%= jsonDisplayName %>,
             displayName: <%= jsonDisplayName %>,
             role: <%= jsonUserRole %>,
             email: <%= jsonUserEmail %>,
+            accountStatus: <%= jsonAccountStatus %>,
             isLoggedIn: true
           };
           var sessBizName = <%= jsonBusinessName %>;
@@ -188,6 +213,7 @@
         try {
           if (window.sessionStorage) {
             window.sessionStorage.removeItem('machiriku_onboarding');
+            window.sessionStorage.removeItem('machiriku_demo_role_seeded');
             window.sessionStorage.setItem('machiriku_user_display_name', <%= jsonDisplayName %>);
           }
         } catch (_) {}

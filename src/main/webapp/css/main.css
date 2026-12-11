@@ -3152,6 +3152,12 @@ dialog.lightbox-dialog::backdrop {
   line-height: 1.75;
 }
 
+.quote-bubble p,
+.b07-free-text-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .quote-meta {
   display: flex;
   justify-content: space-between;
@@ -3964,8 +3970,10 @@ dialog.lightbox-dialog::backdrop {
 @media print {
   body {
     background-color: var(--bg-card);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .site-header, .header-subnav, .page-header-banner, .toast-container, .btn-print-hide {
+  .site-header, .header-subnav, .site-footer, .page-header-banner, .toast-container, .btn-print-hide {
     display: none !important;
   }
   .main-content {
@@ -10454,6 +10462,7 @@ dialog.o01-confirm-dialog::backdrop {
 
 .b05-option-row .form-control {
   flex: 1 1 auto;
+  min-width: 0;
 }
 
 .b05-add-opt-row {
@@ -10715,6 +10724,7 @@ dialog.o01-confirm-dialog::backdrop {
 }
 
 .survey-star-picker {
+  position: relative;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -10742,6 +10752,22 @@ dialog.o01-confirm-dialog::backdrop {
 
 .survey-star-label:hover {
   border-color: var(--demand-star);
+}
+
+.survey-star-input,
+.survey-star-input:focus,
+.survey-star-input:active {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .survey-star-input:focus-visible + .survey-star-label {
@@ -10885,15 +10911,22 @@ dialog.o01-confirm-dialog::backdrop {
 
 .b07-dist-row {
   display: grid;
-  grid-template-columns: 72px 1fr 78px;
+  grid-template-columns: minmax(96px, auto) 1fr minmax(76px, auto);
   align-items: center;
   gap: 0.75rem;
   font-size: 0.875rem;
 }
 
+.b07-dist-row-option {
+  grid-template-columns: minmax(120px, 42%) minmax(100px, 1fr) minmax(76px, auto);
+}
+
 .b07-dist-label {
   font-weight: 700;
   color: var(--text-main);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 .b07-dist-track {
@@ -10996,22 +11029,69 @@ dialog.o01-confirm-dialog::backdrop {
   }
 
   .b07-dist-row {
-    grid-template-columns: 60px 1fr 68px;
+    grid-template-columns: minmax(84px, auto) 1fr minmax(68px, auto);
     gap: 0.5rem;
+  }
+
+  .b07-dist-row-option {
+    grid-template-columns: 1fr auto;
+    row-gap: 0.3rem;
+    column-gap: 0.6rem;
+  }
+
+  .b07-dist-row-option .b07-dist-label {
+    grid-column: 1 / -1;
   }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
 @media print {
+  html,
+  body {
+    display: block !important;
+    min-height: auto !important;
+    height: auto !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .site-header,
+  .header-subnav,
+  .site-footer,
+  .skip-link,
+  .page-header-banner,
+  .toast-container,
   .role-switch-notice,
   .breadcrumb-trail,
   .b06-toolbar,
   .mobile-back-to-top,
-  .pop-url-caption {
+  .pop-url-caption,
+  .btn-print-hide {
     display: none !important;
+  }
+
+  .main-content {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
   }
 
   .tabletop-pop-preview {
     border: 2px solid #333;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 1.5cm 1.2cm;
+    box-shadow: none !important;
+    break-inside: avoid;
     page-break-inside: avoid;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }

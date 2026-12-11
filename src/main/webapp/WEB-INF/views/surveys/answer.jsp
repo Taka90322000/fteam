@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店後アンケート回答 | マチリク" />
   <jsp:param name="description" value="お店のご利用満足度とご感想をお送りください。お礼クーポンが設定されている店舗では回答後にクーポンを受け取れます。" />
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
 
     <section id="r03-section" class="screen-view r03-view" data-screen="R03">
@@ -61,31 +61,31 @@
               <p class="form-hint-text">1（不満）〜 5（とても満足）の星をクリックまたは左右キーで選択してください。</p>
 
               <div class="survey-star-picker" id="r03-star-picker">
-                <input class="visually-hidden survey-star-input" type="radio" name="rating" id="r03-star-1" value="1" required>
+                <input class="sr-only survey-star-input" type="radio" name="rating" id="r03-star-1" value="1" required>
                 <label class="survey-star-label" for="r03-star-1" data-star="1">
                   <svg class="survey-star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                   <span class="survey-star-num">1</span>
                 </label>
 
-                <input class="visually-hidden survey-star-input" type="radio" name="rating" id="r03-star-2" value="2">
+                <input class="sr-only survey-star-input" type="radio" name="rating" id="r03-star-2" value="2">
                 <label class="survey-star-label" for="r03-star-2" data-star="2">
                   <svg class="survey-star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                   <span class="survey-star-num">2</span>
                 </label>
 
-                <input class="visually-hidden survey-star-input" type="radio" name="rating" id="r03-star-3" value="3">
+                <input class="sr-only survey-star-input" type="radio" name="rating" id="r03-star-3" value="3">
                 <label class="survey-star-label" for="r03-star-3" data-star="3">
                   <svg class="survey-star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                   <span class="survey-star-num">3</span>
                 </label>
 
-                <input class="visually-hidden survey-star-input" type="radio" name="rating" id="r03-star-4" value="4">
+                <input class="sr-only survey-star-input" type="radio" name="rating" id="r03-star-4" value="4">
                 <label class="survey-star-label" for="r03-star-4" data-star="4">
                   <svg class="survey-star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                   <span class="survey-star-num">4</span>
                 </label>
 
-                <input class="visually-hidden survey-star-input" type="radio" name="rating" id="r03-star-5" value="5">
+                <input class="sr-only survey-star-input" type="radio" name="rating" id="r03-star-5" value="5">
                 <label class="survey-star-label" for="r03-star-5" data-star="5">
                   <svg class="survey-star-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                   <span class="survey-star-num">5</span>
@@ -110,5 +110,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>

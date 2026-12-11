@@ -36,9 +36,9 @@ public class SurveyActionsTest {
     }
 
     @Test
-    public void anonymousGetAndPostForwardToWebInfSurveyViews() throws Exception {
+    public void anonymousGetPostAndHeadForwardToWebInfSurveyViews() throws Exception {
         for (RouteCase tc : allCases()) {
-            for (String method : List.of("GET", "POST")) {
+            for (String method : List.of("GET", "POST", "HEAD")) {
                 Harness h = new Harness(method, tc.servletPath());
                 tc.action().execute(h.request, h.response);
                 assertEquals(tc.expectedView(), h.forwarded);
@@ -83,12 +83,13 @@ public class SurveyActionsTest {
     }
 
     @Test
-    public void unsupportedHttpMethodsReturnMethodNotAllowed() throws Exception {
+    public void unsupportedHttpMethodsReturnMethodNotAllowedWithAllowHeader() throws Exception {
         for (RouteCase tc : allCases()) {
             for (String method : List.of("PUT", "DELETE")) {
                 Harness h = new Harness(method, tc.servletPath());
                 tc.action().execute(h.request, h.response);
                 assertEquals(HttpServletResponse.SC_METHOD_NOT_ALLOWED, h.errorStatus);
+                assertEquals("GET, POST, HEAD", h.responseHeaders.get("Allow"));
                 assertNull(h.forwarded);
             }
         }
@@ -99,6 +100,7 @@ public class SurveyActionsTest {
         final String servletPath;
         final Map<String, Object> attributes = new HashMap<>();
         final Map<String, Object> sessionValues = new HashMap<>();
+        final Map<String, String> responseHeaders = new HashMap<>();
         boolean hasSession = false;
         String forwarded;
         int errorStatus;
@@ -119,6 +121,7 @@ public class SurveyActionsTest {
                 Harness.class.getClassLoader(),
                 new Class<?>[] { HttpServletResponse.class },
                 (proxy, m, args) -> switch (m.getName()) {
+                    case "setHeader", "addHeader" -> { responseHeaders.put((String) args[0], (String) args[1]); yield null; }
                     case "sendError" -> { errorStatus = (Integer) args[0]; yield null; }
                     case "isCommitted" -> errorStatus != 0 || forwarded != null;
                     default -> null;

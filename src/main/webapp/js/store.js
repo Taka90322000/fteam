@@ -10,6 +10,12 @@ window.MachirikuStore = (function() {
   // Previous keys are left intact; only the active dataset's state is loaded.
   const STORAGE_KEY = `machiriku_app_state_${data.DATASET_VERSION}`;
 
+  const SURVEY_STATUS_LABELS = {
+    DRAFT: "下書き",
+    OPEN: "公開中",
+    CLOSED: "受付終了"
+  };
+
   // 初期ステート
   function getInitialState() {
     const usersMap = {
@@ -18,11 +24,18 @@ window.MachirikuStore = (function() {
       owner: JSON.parse(JSON.stringify(data.USERS.owner)),
       admin: JSON.parse(JSON.stringify(data.USERS.admin))
     };
+    const demoResidentId = String(usersMap.resident?.id || "usr-res-01");
     return {
       datasetVersion: data.DATASET_VERSION,
       currentRole: "resident", // resident, business, owner, admin
       users: usersMap,
       currentUser: usersMap.resident,
+      userAnsweredSurveys: {
+        [demoResidentId]: [...(usersMap.resident?.answeredSurveys || [])]
+      },
+      userReceivedCoupons: {
+        [demoResidentId]: [...(usersMap.resident?.receivedCoupons || [])]
+      },
       properties: JSON.parse(JSON.stringify(data.PROPERTIES)),
       applications: JSON.parse(JSON.stringify(data.INITIAL_APPLICATIONS)),
       surveys: JSON.parse(JSON.stringify(data.INITIAL_SURVEYS)),
@@ -153,7 +166,37 @@ window.MachirikuStore = (function() {
           saved.coupons.push(JSON.parse(JSON.stringify(initCpn)));
         }
       }
-      return { ...initial, ...saved, currentRole, currentUser: saved.users[currentRole], filters: loadedFilters };
+      const demoResidentId = String(initial.users.resident?.id || "usr-res-01");
+      const userAnsweredSurveys = (saved.userAnsweredSurveys && typeof saved.userAnsweredSurveys === "object" && !Array.isArray(saved.userAnsweredSurveys))
+        ? { ...saved.userAnsweredSurveys }
+        : { [demoResidentId]: Array.isArray(saved.users.resident?.answeredSurveys) ? [...saved.users.resident.answeredSurveys] : [] };
+      const userReceivedCoupons = (saved.userReceivedCoupons && typeof saved.userReceivedCoupons === "object" && !Array.isArray(saved.userReceivedCoupons))
+        ? { ...saved.userReceivedCoupons }
+        : { [demoResidentId]: Array.isArray(saved.users.resident?.receivedCoupons) ? [...saved.users.resident.receivedCoupons] : [] };
+      if (!Array.isArray(userAnsweredSurveys[demoResidentId])) {
+        userAnsweredSurveys[demoResidentId] = Array.isArray(saved.users.resident?.answeredSurveys) ? [...saved.users.resident.answeredSurveys] : [];
+      }
+      if (!Array.isArray(userReceivedCoupons[demoResidentId])) {
+        userReceivedCoupons[demoResidentId] = Array.isArray(saved.users.resident?.receivedCoupons) ? [...saved.users.resident.receivedCoupons] : [];
+      }
+      for (const role of Object.keys(saved.users)) {
+        if (role === "resident") {
+          saved.users.resident.answeredSurveys = [...userAnsweredSurveys[demoResidentId]];
+          saved.users.resident.receivedCoupons = [...userReceivedCoupons[demoResidentId]];
+        } else {
+          delete saved.users[role].answeredSurveys;
+          delete saved.users[role].receivedCoupons;
+        }
+      }
+      return {
+        ...initial,
+        ...saved,
+        userAnsweredSurveys,
+        userReceivedCoupons,
+        currentRole,
+        currentUser: saved.users[currentRole],
+        filters: loadedFilters
+      };
     } catch (_) {
       // Damaged or unavailable local storage must never prevent previewing a screen.
       persistenceAvailable = false;
@@ -167,6 +210,7 @@ window.MachirikuStore = (function() {
     try {
       if (!window.localStorage) { persistenceAvailable = false; return; }
       // 実会員の氏名・メール・ログイン状態はサーバーセッションから毎回取得し、localStorageには永続化しない。
+      const demoResidentId = String(data.USERS.resident?.id || "usr-res-01");
       const sanitizedUsers = {};
       for (const role of Object.keys(state.users || {})) {
         const template = data.USERS[role] || {};
@@ -175,6 +219,13 @@ window.MachirikuStore = (function() {
         delete copy.userId;
         delete copy.accountStatus;
         delete copy.isLoggedIn;
+        if (role === "resident") {
+          copy.answeredSurveys = [...(state.userAnsweredSurveys?.[demoResidentId] || [])];
+          copy.receivedCoupons = [...(state.userReceivedCoupons?.[demoResidentId] || [])];
+        } else {
+          delete copy.answeredSurveys;
+          delete copy.receivedCoupons;
+        }
         sanitizedUsers[role] = copy;
       }
       const snapshot = {
@@ -214,6 +265,7 @@ window.MachirikuStore = (function() {
     if (!state.users[role]) return;
     state.currentRole = role;
     state.currentUser = state.users[role];
+    syncActiveResidentWallet();
     notify('role');
   }
 
@@ -1266,12 +1318,6 @@ window.MachirikuStore = (function() {
   // =========================================================================
   // 来店アンケート管理・回答・集計 (surveys 5テーブル制約準拠)
   // =========================================================================
-  const SURVEY_STATUS_LABELS = {
-    DRAFT: "下書き",
-    OPEN: "公開中",
-    CLOSED: "受付終了"
-  };
-
   function toSurveyStatus(raw) {
     const upper = String(raw?.surveyStatus || "").toUpperCase();
     if (upper === "DRAFT" || upper === "OPEN" || upper === "CLOSED") return upper;
@@ -1298,11 +1344,17 @@ window.MachirikuStore = (function() {
           .map((q, idx) => {
             const kind = (q.answerKind === "TEXT" || q.type === "text") ? "TEXT" : "SINGLE";
             const options = kind === "SINGLE" && Array.isArray(q.options)
-              ? q.options.slice(0, 8).map((opt, oIdx) => ({
-                  id: String(opt?.id || `opt-${idx + 2}-${oIdx + 1}`),
-                  optionText: String(opt?.optionText ?? opt?.text ?? opt ?? "").trim(),
-                  displayOrder: oIdx + 1
-                })).filter(opt => opt.optionText)
+              ? q.options
+                  .map((opt, oIdx) => ({
+                    id: String(opt?.id || `opt-${idx + 2}-${oIdx + 1}`),
+                    optionText: String(opt?.optionText ?? opt?.text ?? opt ?? "").trim()
+                  }))
+                  .filter(opt => opt.optionText)
+                  .slice(0, 8)
+                  .map((opt, oIdx) => ({
+                    ...opt,
+                    displayOrder: oIdx + 1
+                  }))
               : [];
             return {
               id: String(q.id || `q-${idx + 2}`),
@@ -1321,6 +1373,26 @@ window.MachirikuStore = (function() {
       ? Math.round((responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / count) * 10) / 10
       : 0;
     const title = String(raw.title ?? raw.surveyTitle ?? "").trim();
+    const endsAt = raw.endsAt || null;
+    let startsAt = raw.startsAt || null;
+    if ((surveyStatus === "OPEN" || surveyStatus === "CLOSED") && !startsAt) {
+      startsAt = raw.createdAt || raw.updatedAt || new Date().toISOString();
+      if (endsAt) {
+        const endMs = Date.parse(endsAt);
+        const startMs = Date.parse(startsAt);
+        if (Number.isFinite(endMs) && (!Number.isFinite(startMs) || startMs >= endMs)) {
+          startsAt = new Date(endMs - 1000).toISOString();
+        }
+      }
+    }
+    let qrToken = raw.qrToken || null;
+    let qrTokenHash = raw.qrTokenHash || null;
+    if (surveyStatus === "OPEN") {
+      if (!qrToken) qrToken = generateHexToken(16);
+      if (!qrTokenHash) qrTokenHash = generateHexToken(32);
+    } else if (qrToken && !qrTokenHash) {
+      qrTokenHash = generateHexToken(32);
+    }
     return {
       ...raw,
       tenancyId: surveyKind === "POST_VISIT" ? (raw.tenancyId || (raw.propId ? `ten-virtual-${raw.propId}` : "ten-virtual-default")) : null,
@@ -1333,10 +1405,10 @@ window.MachirikuStore = (function() {
       surveyStatus,
       status: toLegacySurveyStatus(surveyStatus),
       statusLabel: SURVEY_STATUS_LABELS[surveyStatus],
-      qrToken: raw.qrToken || null,
-      qrTokenHash: raw.qrTokenHash || null,
-      startsAt: raw.startsAt || null,
-      endsAt: raw.endsAt || null,
+      qrToken,
+      qrTokenHash,
+      startsAt,
+      endsAt,
       rewardCouponId: raw.rewardCouponId || null,
       questions,
       responses,
@@ -1528,7 +1600,7 @@ window.MachirikuStore = (function() {
     return { success: true, survey: newSurvey };
   }
 
-  // 来店アンケート更新 (B05 / DRAFT の間だけ編集可)
+  // 来店アンケート更新 (B05 / DRAFT の間だけ編集可・部分更新時は既存値を保持)
   function updateSurvey(surveyId, surveyData) {
     const srv = getSurveyById(surveyId);
     if (!srv) return { success: false, message: "対象のアンケートが見つかりません。" };
@@ -1536,7 +1608,30 @@ window.MachirikuStore = (function() {
       return { success: false, code: "LOCKED", message: "公開後または受付終了済みのアンケートは編集できません。" };
     }
 
-    const check = validateSurveyPayload({ ...surveyData, surveyKind: srv.surveyKind || "POST_VISIT" });
+    const patch = surveyData && typeof surveyData === "object" ? surveyData : {};
+    const mergedPayload = {
+      tenancyId: srv.tenancyId,
+      industryTypeId: srv.industryTypeId,
+      propId: srv.propId,
+      storeName: srv.storeName,
+      title: srv.title,
+      surveyTitle: srv.surveyTitle,
+      description: srv.description,
+      sourceTemplateId: srv.sourceTemplateId,
+      rewardCouponId: srv.rewardCouponId,
+      startsAt: srv.startsAt,
+      endsAt: srv.endsAt,
+      questions: srv.questions,
+      ...patch,
+      surveyKind: srv.surveyKind || "POST_VISIT"
+    };
+    if (patch.title !== undefined && patch.surveyTitle === undefined) {
+      mergedPayload.surveyTitle = patch.title;
+    } else if (patch.surveyTitle !== undefined && patch.title === undefined) {
+      mergedPayload.title = patch.surveyTitle;
+    }
+
+    const check = validateSurveyPayload(mergedPayload);
     if (!check.valid) return { success: false, message: check.message };
 
     Object.assign(srv, check.normalized, {
@@ -1601,35 +1696,97 @@ window.MachirikuStore = (function() {
       return { success: false, code: "INVALID_STATUS", message: "公開中のアンケートのみ受付終了にできます。" };
     }
 
-    const nowIso = new Date().toISOString();
+    let closeMs = Date.now();
+    const startMs = srv.startsAt ? Date.parse(srv.startsAt) : NaN;
+    if (Number.isFinite(startMs) && closeMs <= startMs) {
+      closeMs = startMs + 1000;
+    }
+    const closeIso = new Date(closeMs).toISOString();
     srv.surveyStatus = "CLOSED";
     srv.status = "closed";
     srv.statusLabel = SURVEY_STATUS_LABELS.CLOSED;
-    srv.updatedAt = nowIso;
-    if (!srv.endsAt) srv.endsAt = nowIso;
+    srv.updatedAt = closeIso;
+    if (!srv.endsAt || (Number.isFinite(startMs) && Date.parse(srv.endsAt) <= startMs)) {
+      srv.endsAt = closeIso;
+    }
 
     notify();
     return { success: true, survey: srv };
   }
 
-  function getActiveResidentUserId() {
-    if (state.currentUser?.role === "resident" && state.currentUser?.userId != null) {
-      return String(state.currentUser.userId);
+  function getActiveUserAccountId() {
+    const u = state.currentUser;
+    if (u && u.userId != null && String(u.userId).trim() !== "") {
+      return String(u.userId).trim();
+    }
+    if (u && u.id) {
+      return String(u.id);
     }
     return String(state.users?.resident?.id || "usr-res-01");
+  }
+
+  function syncActiveResidentWallet() {
+    if (!state.userAnsweredSurveys || typeof state.userAnsweredSurveys !== "object") {
+      state.userAnsweredSurveys = {};
+    }
+    if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
+      state.userReceivedCoupons = {};
+    }
+    if (state.currentUser && state.currentUser.role === "resident") {
+      const accountId = getActiveUserAccountId();
+      state.currentUser.answeredSurveys = [...(state.userAnsweredSurveys[accountId] || [])];
+      state.currentUser.receivedCoupons = [...(state.userReceivedCoupons[accountId] || [])];
+    }
+  }
+
+  function parseCouponExpireMs(expireDate) {
+    if (!expireDate) return Infinity;
+    const text = String(expireDate).trim();
+    if (!text) return Infinity;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+      const [y, m, d] = text.split("-").map(Number);
+      return new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
+    }
+    const ms = Date.parse(text);
+    return Number.isFinite(ms) ? ms : Infinity;
+  }
+
+  function isCouponExpired(cpn) {
+    if (!cpn) return true;
+    return Date.now() > parseCouponExpireMs(cpn.expireDate);
+  }
+
+  function isCouponIssuable(cpn) {
+    if (!cpn) return { ok: false, reason: "NOT_FOUND" };
+    if (cpn.status === "stopped" || (cpn.status && cpn.status !== "active")) {
+      return { ok: false, reason: "STOPPED" };
+    }
+    if (isCouponExpired(cpn)) {
+      return { ok: false, reason: "EXPIRED" };
+    }
+    const limit = Number(cpn.maxLimit);
+    if (Number.isFinite(limit) && limit > 0 && (Number(cpn.issuedCount) || 0) >= limit) {
+      return { ok: false, reason: "LIMIT_REACHED" };
+    }
+    return { ok: true, reason: null };
   }
 
   function hasAnsweredSurvey(surveyId) {
     if (!surveyId) return false;
     const srv = getSurveyById(surveyId);
-    const residentUserId = getActiveResidentUserId();
-    if (Array.isArray(state.currentUser?.answeredSurveys) && state.currentUser.answeredSurveys.includes(surveyId)) {
+    const accountId = getActiveUserAccountId();
+    const history = state.userAnsweredSurveys?.[accountId];
+    if (Array.isArray(history) && history.includes(surveyId)) {
       return true;
     }
-    if (Array.isArray(state.users?.resident?.answeredSurveys) && state.users.resident.answeredSurveys.includes(surveyId)) {
-      return true;
-    }
-    return Boolean(srv && Array.isArray(srv.responses) && srv.responses.some(r => String(r.residentUserId) === residentUserId));
+    return Boolean(srv && Array.isArray(srv.responses) && srv.responses.some(r => String(r.residentUserId) === accountId));
+  }
+
+  function hasReceivedCoupon(couponId) {
+    if (!couponId) return false;
+    const accountId = getActiveUserAccountId();
+    const received = state.userReceivedCoupons?.[accountId];
+    return Array.isArray(received) && received.includes(couponId);
   }
 
   function extractMunicipalitySnapshot(user) {
@@ -1725,10 +1882,11 @@ window.MachirikuStore = (function() {
     const genderSnapshot = ["男性", "女性", "その他"].includes(rawGender) ? rawGender : null;
     const municipalitySnapshot = extractMunicipalitySnapshot(residentProfile);
 
+    const respondentAccountId = getActiveUserAccountId();
     const newResponse = {
       id: "resp-" + Date.now(),
       surveyId: srv.id,
-      residentUserId: getActiveResidentUserId(),
+      residentUserId: respondentAccountId,
       rating,
       ageGroupSnapshot,
       genderSnapshot,
@@ -1743,38 +1901,46 @@ window.MachirikuStore = (function() {
     srv.ratingAvg = Math.round((totalRating / srv.responses.length) * 10) / 10;
     syncBusinessSurveyStats();
 
-    // 回答済み記録（1アカウント1回答）
-    const targetUsers = [state.currentUser, state.users?.resident].filter(Boolean);
-    targetUsers.forEach(u => {
-      if (!Array.isArray(u.answeredSurveys)) u.answeredSurveys = [];
-      if (!u.answeredSurveys.includes(surveyId)) u.answeredSurveys.push(surveyId);
-    });
-
-    // お礼クーポン付与
-    const reward = srv.rewardCouponId ? state.coupons.find(c => c.id === srv.rewardCouponId) : null;
-    if (reward) {
-      let newlyGranted = false;
-      targetUsers.forEach(u => {
-        if (!Array.isArray(u.receivedCoupons)) u.receivedCoupons = [];
-        if (!u.receivedCoupons.includes(reward.id)) {
-          u.receivedCoupons.push(reward.id);
-          newlyGranted = true;
-        }
-      });
-      if (newlyGranted) {
-        reward.issuedCount = (Number(reward.issuedCount) || 0) + 1;
-      }
+    // 回答済み記録（ユーザーID / 回答アカウント単位で分離し、他ユーザー・他ロールへ波及させない）
+    if (!state.userAnsweredSurveys || typeof state.userAnsweredSurveys !== "object") {
+      state.userAnsweredSurveys = {};
     }
+    if (!Array.isArray(state.userAnsweredSurveys[respondentAccountId])) {
+      state.userAnsweredSurveys[respondentAccountId] = [];
+    }
+    if (!state.userAnsweredSurveys[respondentAccountId].includes(surveyId)) {
+      state.userAnsweredSurveys[respondentAccountId].push(surveyId);
+    }
+
+    // お礼クーポン付与（上限・停止状態・有効期限を検証し、条件を満たす場合のみ発行）
+    const rewardCandidate = srv.rewardCouponId ? state.coupons.find(c => c.id === srv.rewardCouponId) : null;
+    const issueCheck = rewardCandidate ? isCouponIssuable(rewardCandidate) : { ok: false, reason: null };
+    let grantedReward = null;
+    if (rewardCandidate && issueCheck.ok) {
+      if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
+        state.userReceivedCoupons = {};
+      }
+      if (!Array.isArray(state.userReceivedCoupons[respondentAccountId])) {
+        state.userReceivedCoupons[respondentAccountId] = [];
+      }
+      if (!state.userReceivedCoupons[respondentAccountId].includes(rewardCandidate.id)) {
+        state.userReceivedCoupons[respondentAccountId].push(rewardCandidate.id);
+        rewardCandidate.issuedCount = (Number(rewardCandidate.issuedCount) || 0) + 1;
+      }
+      grantedReward = rewardCandidate;
+    }
+
+    syncActiveResidentWallet();
 
     state.notifications.unshift({
       id: "notif-" + Date.now(),
-      type: reward ? "coupon" : "survey",
+      type: grantedReward ? "coupon" : "survey",
       title: "アンケートへのご回答ありがとうございました",
-      body: reward
-        ? `『${srv.storeName}』で使える「${reward.discountValue}」クーポンを獲得しました。`
+      body: grantedReward
+        ? `『${srv.storeName}』で使える「${grantedReward.discountValue}」クーポンを獲得しました。`
         : `『${srv.storeName}』へのご回答を受け付けました。`,
       date: "たった今",
-      linkScreen: reward ? "s30" : "s26",
+      linkScreen: grantedReward ? "s30" : "s26",
       isRead: false
     });
 
@@ -1782,7 +1948,8 @@ window.MachirikuStore = (function() {
     return {
       success: true,
       response: newResponse,
-      rewardCouponId: reward?.id || null,
+      rewardCouponId: grantedReward?.id || null,
+      rewardSkippedReason: grantedReward ? null : issueCheck.reason,
       newAvgRating: srv.ratingAvg
     };
   }
@@ -1814,8 +1981,17 @@ window.MachirikuStore = (function() {
 
     // 住民ユーザーの手持ちクーポンにも即時反映（対象の場合）
     if (state.currentUser.role === "resident") {
-      if (!state.currentUser.receivedCoupons) state.currentUser.receivedCoupons = [];
-      state.currentUser.receivedCoupons.unshift(newCoupon.id);
+      const accountId = getActiveUserAccountId();
+      if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
+        state.userReceivedCoupons = {};
+      }
+      if (!Array.isArray(state.userReceivedCoupons[accountId])) {
+        state.userReceivedCoupons[accountId] = [];
+      }
+      if (!state.userReceivedCoupons[accountId].includes(newCoupon.id)) {
+        state.userReceivedCoupons[accountId].unshift(newCoupon.id);
+      }
+      syncActiveResidentWallet();
     }
 
     notify();
@@ -1825,11 +2001,21 @@ window.MachirikuStore = (function() {
   // クーポン消込・利用 (S31)
   function redeemCoupon(couponId) {
     const cpn = state.coupons.find(c => c.id === couponId);
-    if (!cpn) return { success: false, message: "クーポンが見つかりません" };
-    if (cpn.isUsedByCurrentUser) return { success: false, message: "このクーポンは既にご利用済みです" };
+    if (!cpn) return { success: false, code: "NOT_FOUND", message: "クーポンが見つかりません" };
+    if (cpn.status === "stopped" || (cpn.status && cpn.status !== "active")) {
+      return { success: false, code: "STOPPED", message: "このクーポンは現在利用停止中のためご利用いただけません" };
+    }
+    if (isCouponExpired(cpn)) {
+      return { success: false, code: "EXPIRED", message: "このクーポンは有効期限が切れているためご利用いただけません" };
+    }
+    const limit = Number(cpn.maxLimit);
+    if (Number.isFinite(limit) && limit > 0 && (Number(cpn.usedCount) || 0) >= limit) {
+      return { success: false, code: "LIMIT_REACHED", message: "このクーポンは利用上限に達しました" };
+    }
+    if (cpn.isUsedByCurrentUser) return { success: false, code: "ALREADY_USED", message: "このクーポンは既にご利用済みです" };
 
     cpn.isUsedByCurrentUser = true;
-    cpn.usedCount += 1;
+    cpn.usedCount = (Number(cpn.usedCount) || 0) + 1;
     cpn.redeemedAt = new Date().toLocaleString("ja-JP");
 
     notify();
@@ -2119,6 +2305,7 @@ window.MachirikuStore = (function() {
         }
       }
       state.currentUser = state.users[state.currentRole] || state.users.resident;
+      syncActiveResidentWallet();
       notify('profile', { user: state.currentUser });
       return null;
     }
@@ -2145,6 +2332,7 @@ window.MachirikuStore = (function() {
     if (state.users[r]) {
       Object.assign(state.users[r], state.currentUser);
     }
+    syncActiveResidentWallet();
     notify('profile', { user: state.currentUser });
     return state.currentUser;
   }
@@ -2194,6 +2382,8 @@ window.MachirikuStore = (function() {
     publishSurvey,
     closeSurvey,
     hasAnsweredSurvey,
+    hasReceivedCoupon,
+    isCouponIssuable,
     submitSurveyResponse,
     createCoupon,
     redeemCoupon,

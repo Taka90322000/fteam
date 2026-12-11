@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
@@ -98,8 +98,9 @@
 
                 <div class="form-group">
                   <label for="b05-description">お客様への案内文 <span class="opt-mark">（任意・最大500文字）</span></label>
-                  <textarea id="b05-description" name="description" class="form-control auto-grow-textarea" maxlength="500" rows="2" aria-describedby="b05-desc-hint" placeholder="例: 本日はご来店ありがとうございます。1分ほどでご感想をお聞かせください。"></textarea>
+                  <textarea id="b05-description" name="description" class="form-control auto-grow-textarea" maxlength="500" rows="2" aria-invalid="false" aria-describedby="b05-desc-hint" data-error="b05-desc-error" placeholder="例: 本日はご来店ありがとうございます。1分ほどでご感想をお聞かせください。"></textarea>
                   <span id="b05-desc-hint" class="form-hint-text">回答フォーム上部に表示する挨拶文です。お礼クーポンの案内にも使えます。</span>
+                  <div id="b05-desc-error" class="form-error-msg">案内文は500文字以内で入力してください。</div>
                 </div>
 
                 <div class="form-grid-2">
@@ -112,8 +113,9 @@
                   </div>
                   <div class="form-group">
                     <label for="b05-ends-at">公開終了日時 <span class="opt-mark">（任意・未指定で無期限）</span></label>
-                    <input id="b05-ends-at" type="datetime-local" name="endsAt" class="form-control" aria-describedby="b05-ends-hint">
+                    <input id="b05-ends-at" type="datetime-local" name="endsAt" class="form-control" aria-invalid="false" aria-describedby="b05-ends-hint" data-error="b05-ends-error">
                     <span id="b05-ends-hint" class="form-hint-text">公開開始日時より後の日時のみ設定できます。</span>
+                    <div id="b05-ends-error" class="form-error-msg">公開終了日時は現在時刻より後の日時を指定してください。</div>
                   </div>
                 </div>
               </fieldset>
@@ -185,5 +187,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>

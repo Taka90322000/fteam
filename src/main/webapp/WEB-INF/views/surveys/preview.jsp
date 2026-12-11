@@ -3,7 +3,7 @@
   <jsp:param name="title" value="アンケート公開前確認・プレビュー | マチリク" />
   <jsp:param name="description" value="住民がスマートフォンで回答する実画面プレビューを確認し、アンケートを公開してQRコードを発行します。" />
   <jsp:param name="pageScreenId" value="s24" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
 
     <section id="s24-section" class="screen-view s24-view" data-screen="S24">
@@ -17,7 +17,7 @@
         </nav>
         <div class="page-title-row">
           <h1 class="page-title">アンケート公開前確認・プレビュー</h1>
-          <span id="s24-status-badge" class="badge-status status-draft">下書き</span>
+          <span id="s24-status-badge" class="badge-status b04-status-draft" hidden></span>
         </div>
         <p class="page-description">お客様がスマートフォンで実際に回答する画面の見え方を確認し、問題がなければ公開して店内掲示用QRコードを発行します。</p>
       </div>
@@ -85,5 +85,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s24" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>

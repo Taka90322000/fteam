@@ -3,7 +3,7 @@
   <jsp:param name="title" value="応募状況確認 | マチリク" />
   <jsp:param name="description" value="自分が提出した出店応募の進捗・オーナーからの返信、およびオーナーから届いた出店オファーを確認します。" />
   <jsp:param name="pageScreenId" value="b02" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
 
     <section id="b02-section" class="screen-view b02-view" data-screen="B02">
@@ -111,5 +111,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="b02" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>

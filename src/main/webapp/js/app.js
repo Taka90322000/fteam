@@ -221,24 +221,38 @@ window.MachirikuApp = (function() {
   const SCREEN_PERMISSIONS = {
     // 出店事業主（および管理者）向け機能
     s08: ['business', 'admin'],
+    b01: ['business', 'admin'],
     b02: ['business', 'admin'],
     s15: ['business', 'admin'],
     s21: ['business', 'admin'],
     s22: ['business', 'admin'],
+    b04: ['business', 'admin'],
     s23: ['business', 'admin'],
+    b05: ['business', 'admin'],
     s24: ['business', 'admin'],
     s25: ['business', 'admin'],
+    b06: ['business', 'admin'],
     s27: ['business', 'admin'],
+    b07: ['business', 'admin'],
     s28: ['business', 'admin'],
     s29: ['business', 'admin'],
     // 物件オーナー（および管理者）向け機能
     s11: ['owner', 'admin'],
+    o01: ['owner', 'admin'],
     s12: ['owner', 'admin'],
+    o04: ['owner', 'admin'],
+    o05: ['owner', 'admin'],
+    o06: ['owner', 'admin'],
+    o07: ['owner', 'admin'],
+    o08: ['owner', 'admin'],
+    o09: ['owner', 'admin'],
     s13: ['owner', 'admin'],
     s33: ['owner', 'admin'],
     // オーナー・事業主双方のやり取り画面（契約・申込）
     s09: ['owner', 'business', 'admin'],
+    o03: ['owner', 'business', 'admin'],
     s10: ['owner', 'business', 'admin'],
+    o10: ['owner', 'business', 'admin'],
     s14: ['owner', 'business', 'admin'],
     // 運営管理者専用
     s20: ['admin'],
@@ -255,22 +269,27 @@ window.MachirikuApp = (function() {
   };
 
   function isUserAuthenticated() {
+    if (typeof window !== 'undefined' && window.__MACHIRIKU_AUTH_STATE__ && typeof window.__MACHIRIKU_AUTH_STATE__.isAuthenticated === 'boolean') {
+      if (window.__MACHIRIKU_AUTH_STATE__.isAuthenticated) return true;
+      return isOnboardingActive();
+    }
     const state = store.getState();
     const user = state.currentUser;
     if (user && typeof user.isLoggedIn === 'boolean') {
       return user.isLoggedIn;
     }
     if (typeof document !== 'undefined') {
+      if (document.body?.getAttribute('data-authenticated') === 'true') return true;
+      if (document.body?.getAttribute('data-demo-session') === 'true') return isOnboardingActive();
       // 未ログイン状態のindex.jspにはログインリンク（.header-nav-right a[href*="Login.action"]）が存在する
       const loginLink = document.querySelector('.header-nav-right a[href*="Login.action"]');
       if (loginLink) return false;
-      // ログインリンクが存在しない場合（Tomcatログイン済み、またはプロトタイプ・デモ環境）
+      // 本ログイン時のみ出力されるヘッダーユーザー名で判定（デモ用 #preview-role は本ログイン扱いしない）
       const userNameEl = document.getElementById('header-user-name');
       if (userNameEl && userNameEl.textContent && userNameEl.textContent.trim()) {
         const t = userNameEl.textContent.trim();
         if (t !== 'ログイン') return true;
       }
-      if (document.getElementById('preview-role')) return true;
     }
     // 初期設定中セッションがあれば認証済みとみなす
     if (isOnboardingActive()) return true;
@@ -278,10 +297,14 @@ window.MachirikuApp = (function() {
   }
 
   function isDemoPreviewMode() {
+    if (isUserAuthenticated()) return false;
+    if (typeof window !== 'undefined' && window.__MACHIRIKU_AUTH_STATE__?.isDemoSession) {
+      return true;
+    }
     if (typeof document === 'undefined') return false;
     const wrap = document.getElementById('header-role-picker-wrap');
     const select = document.getElementById('preview-role');
-    return Boolean(wrap && select && wrap.style.display !== 'none' && !isUserAuthenticated());
+    return Boolean(wrap && select && wrap.style.display !== 'none');
   }
 
   function checkRouteAuthorization(screenId) {
@@ -400,7 +423,7 @@ window.MachirikuApp = (function() {
           window.location.replace(`${contextPath}/jp/machiriku/servlet/auth/Login.action`);
           return;
         }
-      } else if (authCheck.reason === 'unauthorized') {
+      } else if (authCheck.reason === 'unauthorized' && (!fixedScreen || isUserAuthenticated())) {
         if (typeof showToast === 'function') {
           showToast(authCheck.message);
         }
@@ -519,6 +542,22 @@ window.MachirikuApp = (function() {
 
     // 画面認可 / ルーターガードの検証
     const fixedScreen = getFixedScreen();
+    if (fixedScreen && isUserAuthenticated()) {
+      const fixedAuthCheck = checkRouteAuthorization(fixedScreen);
+      if (!fixedAuthCheck.authorized) {
+        mainEl.innerHTML = screens.renderEmptyState(
+          fixedScreen,
+          'アクセス権限がありません',
+          fixedAuthCheck.message,
+          '#s01',
+          'トップページへ戻る'
+        );
+        renderedScreenId = fixedScreen;
+        updateSubnavActive();
+        updateDocumentTitle();
+        return;
+      }
+    }
     if (fixedScreen === 's02' && typeof document !== 'undefined' && document.getElementById('s02-detail-section') && typeof screens.hydrateS02 === 'function') {
       screens.hydrateS02(currentParams);
       renderedScreenId = 's02';

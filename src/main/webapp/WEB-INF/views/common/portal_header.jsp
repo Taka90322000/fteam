@@ -36,7 +36,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261211_survey_v1";
+    assetVersion = "20261212_survey_v2";
   }
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 %>
@@ -52,7 +52,7 @@
   <link rel="stylesheet" href="${pageContext.request.contextPath}/css/main.css?v=<%= Html.escape(assetVersion) %>">
 </head>
 
-<body data-context-path="${pageContext.request.contextPath}"<%= !pageScreenId.isEmpty() ? " data-screen-page=\"" + Html.escape(pageScreenId) + "\"" : "" %>>
+<body data-context-path="${pageContext.request.contextPath}" data-authenticated="<%= currentUser != null ? "true" : "false" %>" data-demo-session="<%= isDemoSession ? "true" : "false" %>"<%= !pageScreenId.isEmpty() ? " data-screen-page=\"" + Html.escape(pageScreenId) + "\"" : "" %>>
   <div id="page-top-sentinel" class="scroll-sentinel" aria-hidden="true"></div>
   <a class="skip-link" href="#main-app-container">本文へ移動</a>
   <header class="site-header">

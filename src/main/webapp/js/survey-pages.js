@@ -102,6 +102,15 @@ window.MachirikuSurveyPages = (function () {
     hasAnswered(surveyId) {
       return Boolean(this.getStore()?.hasAnsweredSurvey?.(surveyId));
     },
+    hasReceivedCoupon(couponId) {
+      return Boolean(this.getStore()?.hasReceivedCoupon?.(couponId));
+    },
+    isCouponIssuable(cpn) {
+      return this.getStore()?.isCouponIssuable?.(cpn) || { ok: Boolean(cpn), reason: null };
+    },
+    isAuthenticated() {
+      return Boolean(window.MachirikuApp?.isUserAuthenticated?.());
+    },
     createSurvey(payload) {
       return this.getStore()?.createSurvey?.(payload);
     },
@@ -187,6 +196,85 @@ window.MachirikuSurveyPages = (function () {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function parseDatetimeLocalIso(rawVal) {
+    const text = String(rawVal || "").trim();
+    if (!text) return { ok: true, iso: null, ms: null };
+    const d = new Date(text);
+    const ms = d.getTime();
+    if (!Number.isFinite(ms)) {
+      return { ok: false, iso: null, ms: null };
+    }
+    return { ok: true, iso: d.toISOString(), ms };
+  }
+
+  async function copyTextWithFallback(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        // 非HTTPS環境や権限拒否時は execCommand フォールバックへ
+      }
+    }
+    if (typeof document !== "undefined" && typeof document.execCommand === "function") {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      let copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch (_) {
+        copied = false;
+      }
+      ta.remove();
+      return copied;
+    }
+    return false;
+  }
+
+  function syncTabSelection(tablistEl, selector, isSelectedFn, panelEl) {
+    if (!tablistEl) return;
+    let activeTabId = "";
+    tablistEl.querySelectorAll(selector).forEach((btn) => {
+      const selected = Boolean(isSelectedFn(btn));
+      btn.setAttribute("aria-selected", String(selected));
+      btn.setAttribute("tabindex", selected ? "0" : "-1");
+      if (selected && btn.id) activeTabId = btn.id;
+    });
+    if (panelEl && activeTabId) {
+      panelEl.setAttribute("aria-labelledby", activeTabId);
+    }
+  }
+
+  function bindTablistKeyboard(tablistEl, selector, onSelect) {
+    if (!tablistEl) return;
+    tablistEl._onTabSelect = onSelect;
+    if (tablistEl.dataset.kbBound === "true") return;
+    tablistEl.dataset.kbBound = "true";
+    tablistEl.addEventListener("keydown", (e) => {
+      const tabs = Array.from(tablistEl.querySelectorAll(selector));
+      if (!tabs.length) return;
+      const curIdx = tabs.indexOf(e.target.closest(selector));
+      if (curIdx === -1) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight") nextIdx = (curIdx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx === -1) return;
+      e.preventDefault();
+      const targetTab = tabs[nextIdx];
+      targetTab.focus();
+      if (typeof tablistEl._onTabSelect === "function") tablistEl._onTabSelect(targetTab);
+    });
+  }
+
   function formatPeriodText(survey) {
     if (!survey) return "";
     if (survey.surveyStatus === "DRAFT") {
@@ -212,21 +300,29 @@ window.MachirikuSurveyPages = (function () {
   function showRoleNotice(noticeId, btnId, allowedRoles, roleLabel, switchToRole) {
     const el = document.getElementById(noticeId);
     if (!el) return;
+    const isAuth = SurveyRepository.isAuthenticated();
     const curRole = SurveyRepository.getCurrentRole();
     const ok = allowedRoles.includes(curRole);
     el.hidden = ok;
     if (!ok) {
       const textEl = el.querySelector("[data-role-notice-text]");
       if (textEl) {
-        textEl.textContent = `現在【${SurveyRepository.getCurrentRoleLabel()}】視点で表示中です。この画面の主な対象ロールは【${roleLabel}】です。`;
+        textEl.textContent = isAuth
+          ? `現在【${SurveyRepository.getCurrentRoleLabel()}】アカウントでログイン中です。この画面の主な対象ロールは【${roleLabel}】です。`
+          : `現在【${SurveyRepository.getCurrentRoleLabel()}】視点で表示中です。この画面の主な対象ロールは【${roleLabel}】です。`;
       }
     }
     const btn = document.getElementById(btnId);
-    if (btn && btn.dataset.bound !== "true") {
-      btn.dataset.bound = "true";
-      btn.addEventListener("click", () => {
-        SurveyRepository.setRole(switchToRole);
-      });
+    if (btn) {
+      // 本ログイン時はデモ用ロール切替UIを表示・実行させない
+      btn.hidden = isAuth;
+      if (btn.dataset.bound !== "true") {
+        btn.dataset.bound = "true";
+        btn.addEventListener("click", () => {
+          if (SurveyRepository.isAuthenticated()) return;
+          SurveyRepository.setRole(switchToRole);
+        });
+      }
     }
   }
 
@@ -316,6 +412,91 @@ window.MachirikuSurveyPages = (function () {
   let b04FilterStore = "ALL";
   let b04FilterKeyword = "";
 
+  function renderB04List() {
+    const surveys = SurveyRepository.getSurveys();
+    const kw = b04FilterKeyword.trim().toLowerCase();
+    const filtered = surveys.filter((s) => {
+      if (b04FilterStatus !== "ALL" && s.surveyStatus !== b04FilterStatus) return false;
+      if (b04FilterStore !== "ALL" && s.storeName !== b04FilterStore) return false;
+      if (kw) {
+        const hay = `${s.title ?? ""} ${s.storeName ?? ""} ${s.description ?? ""}`.toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    setText("b04-visible-count", filtered.length);
+    const emptyEl = document.getElementById("b04-empty-state");
+    const listEl = document.getElementById("b04-survey-list");
+    if (!listEl || !emptyEl) return;
+
+    if (!filtered.length) {
+      listEl.replaceChildren();
+      emptyEl.hidden = false;
+      setText("b04-empty-title", surveys.length ? "条件に一致するアンケートはありません" : "来店アンケートはまだありません");
+      setText("b04-empty-desc", surveys.length
+        ? "状態タブや検索条件を変更するか、新しいアンケートを作成してください。"
+        : "業種別テンプレートを選んで、お店の来店後アンケートをすぐに作成できます。公開後は店内掲示用QRコードを発行できます。");
+      return;
+    }
+
+    emptyEl.hidden = true;
+    listEl.innerHTML = filtered.map((s) => {
+      const badge = statusBadgeMeta(s.surveyStatus);
+      const coupon = SurveyRepository.getCouponById(s.rewardCouponId);
+      const totalQuestions = 1 + (s.questions?.length || 0);
+      const periodLabel = formatPeriodText(s);
+      const responses = Array.isArray(s.responses) ? s.responses : [];
+      const respCount = responses.length;
+      const directAvg = respCount > 0
+        ? (responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / respCount).toFixed(1)
+        : "—";
+
+      let actionsHtml = "";
+      if (s.surveyStatus === "DRAFT") {
+        actionsHtml = `
+          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b05", { id: s.id }))}">下書きを編集</a>
+          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">公開前プレビューへ</a>
+        `;
+      } else if (s.surveyStatus === "OPEN") {
+        actionsHtml = `
+          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b06", { id: s.id }))}">QRコード表示</a>
+          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
+          <button type="button" class="btn-secondary btn-sm btn-danger-outline" data-b04-close="${escapeHtml(s.id)}">受付終了</button>
+        `;
+      } else {
+        actionsHtml = `
+          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">設問内容を確認</a>
+          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
+        `;
+      }
+
+      return `
+        <article class="detail-card apply-item-card">
+          <div class="apply-item-head">
+            <div class="apply-item-main">
+              <div class="apply-item-meta">
+                <span class="badge-status ${escapeHtml(badge.cls)}">${escapeHtml(badge.label)}</span>
+                <span class="qual-badge">全${totalQuestions}問（Q1満足度＋独自${s.questions?.length || 0}問）</span>
+                ${coupon ? `<span class="apply-summary-pill is-replied">お礼クーポン: ${escapeHtml(coupon.discountValue)}</span>` : ""}
+              </div>
+              <h2 class="apply-item-title">${escapeHtml(s.title)}</h2>
+              <div class="apply-item-prop">${escapeHtml(s.storeName)} ／ ${escapeHtml(periodLabel)}</div>
+              <div class="b04-card-stats">
+                <span>回答数: <strong>${respCount}</strong> 件</span>
+                <span>平均満足度: <strong>${directAvg}</strong> / 5.0</span>
+                <span>更新: ${escapeHtml(formatDateTime(s.updatedAt || s.createdAt))}</span>
+              </div>
+            </div>
+            <div class="matching-card-actions">
+              ${actionsHtml}
+            </div>
+          </div>
+        </article>
+      `;
+    }).join("");
+  }
+
   function hydrateB04(params = {}) {
     if (!document.getElementById("b04-section")) return false;
     showRoleNotice("b04-role-notice", "b04-role-switch-btn", ["business", "admin"], "出店事業主", "business");
@@ -330,9 +511,11 @@ window.MachirikuSurveyPages = (function () {
     const openCount = surveys.filter(s => s.surveyStatus === "OPEN").length;
     const draftCount = surveys.filter(s => s.surveyStatus === "DRAFT").length;
     const closedCount = surveys.filter(s => s.surveyStatus === "CLOSED").length;
-    const totalResponses = surveys.reduce((sum, s) => sum + (Number(s.responseCount) || 0), 0);
-    const weightedSum = surveys.reduce((sum, s) => sum + (Number(s.ratingAvg) || 0) * (Number(s.responseCount) || 0), 0);
-    const overallAvg = totalResponses > 0 ? (Math.round((weightedSum / totalResponses) * 10) / 10).toFixed(1) : "—";
+    const allResponses = surveys.flatMap(s => (Array.isArray(s.responses) ? s.responses : []));
+    const totalResponses = allResponses.length;
+    const overallAvg = totalResponses > 0
+      ? (allResponses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / totalResponses).toFixed(1)
+      : "—";
 
     setText("b04-kpi-total", surveys.length);
     setText("b04-kpi-open", openCount);
@@ -363,119 +546,50 @@ window.MachirikuSurveyPages = (function () {
       b04FilterStore = storeSelect.value;
     }
 
-    const renderList = () => {
-      const kw = b04FilterKeyword.trim().toLowerCase();
-      const filtered = surveys.filter((s) => {
-        if (b04FilterStatus !== "ALL" && s.surveyStatus !== b04FilterStatus) return false;
-        if (b04FilterStore !== "ALL" && s.storeName !== b04FilterStore) return false;
-        if (kw) {
-          const hay = `${s.title} ${s.storeName} ${s.description}`.toLowerCase();
-          if (!hay.includes(kw)) return false;
-        }
-        return true;
-      });
-
-      setText("b04-visible-count", filtered.length);
-      const emptyEl = document.getElementById("b04-empty-state");
-      const listEl = document.getElementById("b04-survey-list");
-      if (!listEl || !emptyEl) return;
-
-      if (!filtered.length) {
-        listEl.replaceChildren();
-        emptyEl.hidden = false;
-        setText("b04-empty-title", surveys.length ? "条件に一致するアンケートはありません" : "来店アンケートはまだありません");
-        setText("b04-empty-desc", surveys.length
-          ? "状態タブや検索条件を変更するか、新しいアンケートを作成してください。"
-          : "業種別テンプレートを選んで、お店の来店後アンケートをすぐに作成できます。公開後は店内掲示用QRコードを発行できます。");
-        return;
-      }
-
-      emptyEl.hidden = true;
-      listEl.innerHTML = filtered.map((s) => {
-        const badge = statusBadgeMeta(s.surveyStatus);
-        const coupon = SurveyRepository.getCouponById(s.rewardCouponId);
-        const totalQuestions = 1 + (s.questions?.length || 0);
-        const periodLabel = formatPeriodText(s);
-
-        let actionsHtml = "";
-        if (s.surveyStatus === "DRAFT") {
-          actionsHtml = `
-            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b05", { id: s.id }))}">下書きを編集</a>
-            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">公開前プレビューへ</a>
-          `;
-        } else if (s.surveyStatus === "OPEN") {
-          actionsHtml = `
-            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b06", { id: s.id }))}">QRコード表示</a>
-            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
-            <button type="button" class="btn-secondary btn-sm btn-danger-outline" data-b04-close="${escapeHtml(s.id)}">受付終了</button>
-          `;
-        } else {
-          actionsHtml = `
-            <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">設問内容を確認</a>
-            <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
-          `;
-        }
-
-        return `
-          <article class="detail-card apply-item-card">
-            <div class="apply-item-head">
-              <div class="apply-item-main">
-                <div class="apply-item-meta">
-                  <span class="badge-status ${escapeHtml(badge.cls)}">${escapeHtml(badge.label)}</span>
-                  <span class="qual-badge">全${totalQuestions}問（Q1満足度＋独自${s.questions?.length || 0}問）</span>
-                  ${coupon ? `<span class="apply-summary-pill is-replied">お礼クーポン: ${escapeHtml(coupon.discountValue)}</span>` : ""}
-                </div>
-                <h2 class="apply-item-title">${escapeHtml(s.title)}</h2>
-                <div class="apply-item-prop">${escapeHtml(s.storeName)} ／ ${escapeHtml(periodLabel)}</div>
-                <div class="b04-card-stats">
-                  <span>回答数: <strong>${Number(s.responseCount) || 0}</strong> 件</span>
-                  <span>平均満足度: <strong>${s.responseCount > 0 ? Number(s.ratingAvg).toFixed(1) : "—"}</strong> / 5.0</span>
-                  <span>更新: ${escapeHtml(formatDateTime(s.updatedAt || s.createdAt))}</span>
-                </div>
-              </div>
-              <div class="matching-card-actions">
-                ${actionsHtml}
-              </div>
-            </div>
-          </article>
-        `;
-      }).join("");
+    const tabs = document.getElementById("b04-status-tabs");
+    const panelEl = document.getElementById("b04-list-panel");
+    const activateB04Tab = (btn) => {
+      if (!btn || !tabs) return;
+      b04FilterStatus = btn.getAttribute("data-b04-status") || "ALL";
+      syncTabSelection(tabs, "[data-b04-status]", (b) => b === btn, panelEl);
+      renderB04List();
     };
 
-    const tabs = document.getElementById("b04-status-tabs");
     if (tabs) {
-      tabs.querySelectorAll("[data-b04-status]").forEach((btn) => {
-        btn.setAttribute("aria-selected", String(btn.getAttribute("data-b04-status") === b04FilterStatus));
-      });
+      syncTabSelection(
+        tabs,
+        "[data-b04-status]",
+        (btn) => btn.getAttribute("data-b04-status") === b04FilterStatus,
+        panelEl
+      );
       if (tabs.dataset.bound !== "true") {
         tabs.dataset.bound = "true";
         tabs.addEventListener("click", (e) => {
           const btn = e.target.closest("[data-b04-status]");
-          if (!btn) return;
-          b04FilterStatus = btn.getAttribute("data-b04-status") || "ALL";
-          tabs.querySelectorAll("[data-b04-status]").forEach((b) => {
-            b.setAttribute("aria-selected", String(b === btn));
-          });
-          renderList();
+          if (btn) activateB04Tab(btn);
         });
       }
+      bindTablistKeyboard(tabs, "[data-b04-status]", activateB04Tab);
     }
 
     if (storeSelect && storeSelect.dataset.bound !== "true") {
       storeSelect.dataset.bound = "true";
       storeSelect.addEventListener("change", () => {
         b04FilterStore = storeSelect.value;
-        renderList();
+        renderB04List();
       });
     }
 
     const kwInput = document.getElementById("b04-keyword-filter");
-    if (kwInput && kwInput.dataset.bound !== "true") {
-      kwInput.dataset.bound = "true";
-      kwInput.addEventListener("input", () => {
-        b04FilterKeyword = kwInput.value;
-        renderList();
-      });
+    if (kwInput) {
+      if (kwInput.value !== b04FilterKeyword) kwInput.value = b04FilterKeyword;
+      if (kwInput.dataset.bound !== "true") {
+        kwInput.dataset.bound = "true";
+        kwInput.addEventListener("input", () => {
+          b04FilterKeyword = kwInput.value;
+          renderB04List();
+        });
+      }
     }
 
     const listEl = document.getElementById("b04-survey-list");
@@ -506,7 +620,7 @@ window.MachirikuSurveyPages = (function () {
       });
     }
 
-    renderList();
+    renderB04List();
     return true;
   }
 
@@ -585,6 +699,21 @@ window.MachirikuSurveyPages = (function () {
     const errorBox = document.getElementById("b05-form-error");
 
     const storeCandidates = SurveyRepository.getStoreCandidates();
+    if (targetSurvey && targetSurvey.tenancyId) {
+      const hasExistingStore = storeCandidates.some(
+        c => c.tenancyId === targetSurvey.tenancyId || (targetSurvey.propId && c.propId === targetSurvey.propId)
+      );
+      if (!hasExistingStore) {
+        storeCandidates.unshift({
+          tenancyId: targetSurvey.tenancyId,
+          propId: targetSurvey.propId || "",
+          storeName: targetSurvey.storeName || "登録済み店舗",
+          industryTypeId: "",
+          label: `${targetSurvey.storeName || "登録済み店舗"}（保存済み店舗）`,
+          isVirtual: true
+        });
+      }
+    }
     const prevStoreVal = storeSelect.value;
     storeSelect.replaceChildren();
     storeCandidates.forEach((c) => {
@@ -755,7 +884,8 @@ window.MachirikuSurveyPages = (function () {
 
             <div class="form-group">
               <label for="b05-q-text-${qIdx}">質問文 <span class="req-mark">*必須（最大300文字）</span></label>
-              <input id="b05-q-text-${qIdx}" type="text" class="form-control" maxlength="300" required data-q-text="${qIdx}" value="${escapeHtml(q.questionText)}" placeholder="例: 本日ご注文いただいたメニューをお選びください">
+              <input id="b05-q-text-${qIdx}" type="text" class="form-control" maxlength="300" required aria-invalid="false" data-q-text="${qIdx}" data-error="b05-q-text-error-${qIdx}" value="${escapeHtml(q.questionText)}" placeholder="例: 本日ご注文いただいたメニューをお選びください">
+              <div id="b05-q-text-error-${qIdx}" class="form-error-msg">Q${qNo}の質問文を1〜300文字で入力してください。</div>
             </div>
 
             <div class="b05-q-controls-row">
@@ -788,11 +918,12 @@ window.MachirikuSurveyPages = (function () {
                   ${q.options.map((opt, oIdx) => `
                     <div class="b05-option-row">
                       <span class="b05-option-index">${oIdx + 1}.</span>
-                      <input type="text" class="form-control" maxlength="200" required data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
+                      <input id="b05-opt-${qIdx}-${oIdx}" type="text" class="form-control" maxlength="200" required aria-invalid="false" data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
                       <button type="button" class="btn-secondary btn-xs" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除">削除</button>
                     </div>
                   `).join("")}
                 </div>
+                <div id="b05-q-opts-error-${qIdx}" class="form-error-msg"></div>
                 <div class="b05-add-opt-row">
                   <button type="button" class="btn-secondary btn-xs" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
                   <span class="form-hint-text">${canAddOpt ? "最大8個まで追加できます" : "選択肢の上限（8個）に達しています"}</span>
@@ -812,9 +943,47 @@ window.MachirikuSurveyPages = (function () {
       updateSummary();
     };
 
+    const setFieldError = (fieldEl, errorElId, message) => {
+      if (fieldEl) {
+        fieldEl.setAttribute("aria-invalid", "true");
+        fieldEl.classList.add("user-invalid-fallback");
+      }
+      if (errorElId) {
+        const errEl = document.getElementById(errorElId);
+        if (errEl) {
+          if (message) errEl.textContent = message;
+          errEl.style.display = "block";
+        }
+      }
+    };
+
+    const clearFieldError = (fieldEl, errorElId) => {
+      if (fieldEl) {
+        fieldEl.setAttribute("aria-invalid", "false");
+        fieldEl.classList.remove("user-invalid-fallback");
+      }
+      const targetErrId = errorElId || fieldEl?.getAttribute?.("data-error");
+      if (targetErrId) {
+        const errEl = document.getElementById(targetErrId);
+        if (errEl) errEl.style.display = "";
+      }
+    };
+
+    const clearAllFieldErrors = () => {
+      formEl.querySelectorAll(".user-invalid-fallback").forEach((el) => {
+        el.classList.remove("user-invalid-fallback");
+      });
+      formEl.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
+        el.setAttribute("aria-invalid", "false");
+      });
+      formEl.querySelectorAll(".form-error-msg").forEach((el) => {
+        el.style.display = "";
+      });
+    };
+
     const collectPayload = () => {
       const selectedOpt = storeSelect.selectedOptions?.[0];
-      const endsVal = endsInput.value ? new Date(endsInput.value).toISOString() : null;
+      const parsedEnds = parseDatetimeLocalIso(endsInput.value);
       return {
         tenancyId: storeSelect.value,
         propId: selectedOpt?.dataset?.propId || "",
@@ -823,7 +992,7 @@ window.MachirikuSurveyPages = (function () {
         title: titleInput.value,
         description: descInput.value,
         rewardCouponId: couponSelect.value || null,
-        endsAt: endsVal,
+        endsAt: parsedEnds.ok ? parsedEnds.iso : null,
         questions: b05Questions.map((q, idx) => ({
           id: q.id,
           questionNo: idx + 2,
@@ -835,9 +1004,103 @@ window.MachirikuSurveyPages = (function () {
       };
     };
 
+    const validateB05Fields = () => {
+      clearAllFieldErrors();
+      let firstInvalidEl = null;
+      let firstMessage = "";
+      const recordInvalid = (el, errId, msg) => {
+        setFieldError(el, errId, msg);
+        if (!firstInvalidEl) {
+          firstInvalidEl = el;
+          firstMessage = msg;
+        }
+      };
+
+      if (!String(storeSelect.value || "").trim()) {
+        recordInvalid(storeSelect, "b05-store-error", "対象店舗・出店物件を選択してください。");
+      }
+
+      const trimmedTitle = String(titleInput.value || "").trim();
+      if (!trimmedTitle) {
+        recordInvalid(titleInput, "b05-title-error", "アンケートタイトルを入力してください。");
+      } else if (trimmedTitle.length > 200) {
+        recordInvalid(titleInput, "b05-title-error", "アンケートタイトルは200文字以内で入力してください。");
+      }
+
+      const trimmedDesc = String(descInput.value || "").trim();
+      if (trimmedDesc.length > 500) {
+        recordInvalid(descInput, "b05-desc-error", "案内文は500文字以内で入力してください。");
+      }
+
+      const parsedEnds = parseDatetimeLocalIso(endsInput.value);
+      if (!parsedEnds.ok) {
+        recordInvalid(endsInput, "b05-ends-error", "公開終了日時の形式が正しくありません。");
+      } else if (parsedEnds.ms !== null && parsedEnds.ms <= Date.now()) {
+        recordInvalid(endsInput, "b05-ends-error", "公開終了日時は現在時刻より後の日時を指定してください。");
+      }
+
+      b05Questions.forEach((q, qIdx) => {
+        const qNo = qIdx + 2;
+        const qTextEl = document.getElementById(`b05-q-text-${qIdx}`);
+        const qText = String(q.questionText || "").trim();
+        if (!qText) {
+          recordInvalid(qTextEl, `b05-q-text-error-${qIdx}`, `Q${qNo}の質問文を入力してください。`);
+        } else if (qText.length > 300) {
+          recordInvalid(qTextEl, `b05-q-text-error-${qIdx}`, `Q${qNo}の質問文は300文字以内で入力してください。`);
+        }
+
+        if (q.answerKind === "SINGLE") {
+          const opts = Array.isArray(q.options) ? q.options : [];
+          const optsErrId = `b05-q-opts-error-${qIdx}`;
+          let qOptErrMsg = "";
+          if (opts.length < 2 || opts.length > 8) {
+            qOptErrMsg = `Q${qNo}（単一選択式）の選択肢は2〜8個で設定してください。`;
+            recordInvalid(document.getElementById(`b05-opt-${qIdx}-0`) || qTextEl, optsErrId, qOptErrMsg);
+          } else {
+            const seen = new Map();
+            opts.forEach((opt, oIdx) => {
+              const optEl = document.getElementById(`b05-opt-${qIdx}-${oIdx}`);
+              const text = String(opt?.optionText || "").trim();
+              if (!text) {
+                const msg = `Q${qNo}の選択肢${oIdx + 1}を入力してください。`;
+                if (!qOptErrMsg) qOptErrMsg = msg;
+                recordInvalid(optEl, optsErrId, qOptErrMsg);
+              } else if (text.length > 200) {
+                const msg = `Q${qNo}の選択肢は200文字以内で入力してください。`;
+                if (!qOptErrMsg) qOptErrMsg = msg;
+                recordInvalid(optEl, optsErrId, qOptErrMsg);
+              } else if (seen.has(text)) {
+                const msg = `Q${qNo}の選択肢「${text}」が重複しています。`;
+                if (!qOptErrMsg) qOptErrMsg = msg;
+                recordInvalid(optEl, optsErrId, qOptErrMsg);
+              } else {
+                seen.set(text, oIdx);
+              }
+            });
+          }
+        }
+      });
+
+      return { valid: !firstInvalidEl, firstInvalidEl, firstMessage };
+    };
+
     const submitSurvey = (goPreview) => {
       errorBox.hidden = true;
       errorBox.textContent = "";
+
+      const fieldCheck = validateB05Fields();
+      if (!fieldCheck.valid) {
+        errorBox.textContent = fieldCheck.firstMessage || "入力内容をご確認のうえ、もう一度お試しください。";
+        errorBox.hidden = false;
+        if (fieldCheck.firstInvalidEl) {
+          fieldCheck.firstInvalidEl.focus();
+          fieldCheck.firstInvalidEl.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        } else {
+          errorBox.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+        }
+        return;
+      }
+
       const payload = collectPayload();
       const editingId = idInput.value.trim();
       const res = editingId
@@ -848,7 +1111,7 @@ window.MachirikuSurveyPages = (function () {
         errorBox.textContent = res?.message || "入力内容をご確認のうえ、もう一度お試しください。";
         errorBox.hidden = false;
         errorBox.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-        const firstInvalid = formEl.querySelector(":invalid");
+        const firstInvalid = formEl.querySelector('[aria-invalid="true"], :invalid');
         if (firstInvalid) firstInvalid.focus();
         return;
       }
@@ -866,8 +1129,17 @@ window.MachirikuSurveyPages = (function () {
     if (formEl.dataset.bound !== "true") {
       formEl.dataset.bound = "true";
 
-      titleInput.addEventListener("input", updateTitleCounter);
-      storeSelect.addEventListener("change", updateSummary);
+      titleInput.addEventListener("input", () => {
+        updateTitleCounter();
+        clearFieldError(titleInput, "b05-title-error");
+      });
+      descInput.addEventListener("input", () => clearFieldError(descInput, "b05-desc-error"));
+      endsInput.addEventListener("input", () => clearFieldError(endsInput, "b05-ends-error"));
+      endsInput.addEventListener("change", () => clearFieldError(endsInput, "b05-ends-error"));
+      storeSelect.addEventListener("change", () => {
+        clearFieldError(storeSelect, "b05-store-error");
+        updateSummary();
+      });
       couponSelect.addEventListener("change", updateSummary);
 
       const qContainer = document.getElementById("b05-questions-container");
@@ -876,6 +1148,7 @@ window.MachirikuSurveyPages = (function () {
         if (qText) {
           const idx = Number(qText.getAttribute("data-q-text"));
           if (b05Questions[idx]) b05Questions[idx].questionText = qText.value;
+          clearFieldError(qText, `b05-q-text-error-${idx}`);
           return;
         }
         const optInput = e.target.closest("[data-opt-q]");
@@ -885,6 +1158,13 @@ window.MachirikuSurveyPages = (function () {
           if (b05Questions[qIdx]?.options?.[oIdx]) {
             b05Questions[qIdx].options[oIdx].optionText = optInput.value;
           }
+          clearFieldError(optInput);
+          const qCard = optInput.closest("[data-q-index]");
+          qCard?.querySelectorAll('[data-opt-q].user-invalid-fallback').forEach((el) => {
+            if (el === optInput || el.value.trim()) clearFieldError(el);
+          });
+          const optsErrEl = document.getElementById(`b05-q-opts-error-${qIdx}`);
+          if (optsErrEl) optsErrEl.style.display = "";
         }
       });
 
@@ -994,7 +1274,16 @@ window.MachirikuSurveyPages = (function () {
           showToast(`テンプレート「${tpl.industryLabel}」を適用しました`);
         };
 
-        const hasExistingInput = b05Questions.some(q => q.questionText.trim());
+        const hasExistingInput =
+          b05Questions.length !== 1 ||
+          b05Questions.some((q) => {
+            if ((q.questionText || "").trim()) return true;
+            if (q.answerKind === "TEXT") return true;
+            if (Array.isArray(q.options) && (q.options.length !== 2 || q.options.some(o => (o.optionText || "").trim()))) {
+              return true;
+            }
+            return false;
+          });
         if (hasExistingInput) {
           openConfirmDialog({
             id: "b05-apply-template-dialog",
@@ -1024,18 +1313,26 @@ window.MachirikuSurveyPages = (function () {
   // =========================================================================
   // S24: アンケート公開前確認・プレビュー
   // =========================================================================
+  let s24LoadedId = null;
+
   function hydrateS24(params = {}) {
     if (!document.getElementById("s24-section")) return false;
     showRoleNotice("s24-role-notice", "s24-role-switch-btn", ["business", "admin"], "出店事業主", "business");
 
     const surveyId = String(params.id || "").trim();
-    const survey = surveyId ? SurveyRepository.getSurveyById(surveyId) : SurveyRepository.getSurveys()[0];
+    const survey = surveyId ? SurveyRepository.getSurveyById(surveyId) : null;
     const notFoundEl = document.getElementById("s24-not-found");
     const contentEl = document.getElementById("s24-content");
+    const badgeEl = document.getElementById("s24-status-badge");
 
     if (!survey) {
+      s24LoadedId = null;
       notFoundEl.hidden = false;
       contentEl.hidden = true;
+      if (badgeEl) {
+        badgeEl.hidden = true;
+        badgeEl.textContent = "";
+      }
       return true;
     }
 
@@ -1043,63 +1340,10 @@ window.MachirikuSurveyPages = (function () {
     contentEl.hidden = false;
 
     const badge = statusBadgeMeta(survey.surveyStatus);
-    const badgeEl = document.getElementById("s24-status-badge");
     if (badgeEl) {
+      badgeEl.hidden = false;
       badgeEl.className = `badge-status ${badge.cls}`;
       badgeEl.textContent = badge.label;
-    }
-
-    const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
-    const phoneEl = document.getElementById("s24-phone-preview");
-    if (phoneEl) {
-      const questionsHtml = (survey.questions || []).map((q) => {
-        if (q.answerKind === "SINGLE") {
-          return `
-            <div class="s24-preview-q">
-              <div class="s24-preview-q-title">
-                Q${q.questionNo}. ${escapeHtml(q.questionText)}
-                ${q.isRequired ? '<span class="req-mark">*必須</span>' : '<span class="opt-mark">（任意）</span>'}
-              </div>
-              <div class="s24-preview-options">
-                ${(q.options || []).map(o => `<div class="s24-preview-opt">○ ${escapeHtml(o.optionText)}</div>`).join("")}
-              </div>
-            </div>
-          `;
-        }
-        return `
-          <div class="s24-preview-q">
-            <div class="s24-preview-q-title">
-              Q${q.questionNo}. ${escapeHtml(q.questionText)} <span class="opt-mark">（任意・自由記述）</span>
-            </div>
-            <div class="s24-preview-opt">自由記述入力欄（最大1000文字）</div>
-          </div>
-        `;
-      }).join("");
-
-      phoneEl.innerHTML = `
-        <div class="s24-preview-head">
-          <div class="s24-preview-store">${escapeHtml(survey.storeName)}</div>
-          <h3 class="s24-preview-title">${escapeHtml(survey.title)}</h3>
-          ${survey.description ? `<p class="s24-preview-desc">${escapeHtml(survey.description)}</p>` : ""}
-          ${coupon ? `<div class="apply-summary-pill is-replied">回答特典: ${escapeHtml(coupon.discountValue)}クーポン</div>` : ""}
-        </div>
-        <div class="s24-preview-q">
-          <div class="s24-preview-q-title">Q1. 本日の総合満足度をお聞かせください <span class="req-mark">*必須</span></div>
-          <div class="s24-preview-opt">★ 1 〜 ★ 5 の5段階星評価（未選択から選択）</div>
-        </div>
-        ${questionsHtml}
-      `;
-    }
-
-    const metaDl = document.getElementById("s24-meta-dl");
-    if (metaDl) {
-      metaDl.innerHTML = `
-        <div><dt>対象店舗</dt><dd>${escapeHtml(survey.storeName)}</dd></div>
-        <div><dt>タイトル</dt><dd>${escapeHtml(survey.title)}</dd></div>
-        <div><dt>設問構成</dt><dd>Q1満足度 ＋ 独自 ${survey.questions?.length || 0} 問</dd></div>
-        <div><dt>現在の状態</dt><dd>${escapeHtml(badge.label)}</dd></div>
-        <div><dt>受付期間</dt><dd>${escapeHtml(formatPeriodText(survey))}</dd></div>
-      `;
     }
 
     const settingsBox = document.getElementById("s24-publish-settings");
@@ -1115,24 +1359,129 @@ window.MachirikuSurveyPages = (function () {
     lockWarn.hidden = !isDraft;
     publishedBox.hidden = isDraft;
 
-    if (isDraft) {
-      endsInput.value = toDatetimeLocalValue(survey.endsAt);
-      endsInput.classList.remove("user-invalid-fallback");
-      endsInput.setAttribute("aria-invalid", "false");
-      if (endsError) endsError.style.display = "none";
+    const renderS24PreviewAndMeta = (effectiveCouponId, effectiveEndsIso) => {
+      const coupon = SurveyRepository.getCouponById(effectiveCouponId);
+      const phoneEl = document.getElementById("s24-phone-preview");
+      if (phoneEl) {
+        const questionsHtml = (survey.questions || []).map((q) => {
+          if (q.answerKind === "SINGLE") {
+            return `
+              <div class="s24-preview-q">
+                <div class="s24-preview-q-title">
+                  Q${q.questionNo}. ${escapeHtml(q.questionText)}
+                  ${q.isRequired ? '<span class="req-mark">*必須</span>' : '<span class="opt-mark">（任意）</span>'}
+                </div>
+                <div class="s24-preview-options">
+                  ${(q.options || []).map(o => `<div class="s24-preview-opt">○ ${escapeHtml(o.optionText)}</div>`).join("")}
+                </div>
+              </div>
+            `;
+          }
+          return `
+            <div class="s24-preview-q">
+              <div class="s24-preview-q-title">
+                Q${q.questionNo}. ${escapeHtml(q.questionText)} <span class="opt-mark">（任意・自由記述）</span>
+              </div>
+              <div class="s24-preview-opt">自由記述入力欄（最大1000文字）</div>
+            </div>
+          `;
+        }).join("");
 
+        phoneEl.innerHTML = `
+          <div class="s24-preview-head">
+            <div class="s24-preview-store">${escapeHtml(survey.storeName)}</div>
+            <h3 class="s24-preview-title">${escapeHtml(survey.title)}</h3>
+            ${survey.description ? `<p class="s24-preview-desc">${escapeHtml(survey.description)}</p>` : ""}
+            ${coupon ? `<div class="apply-summary-pill is-replied">回答特典: ${escapeHtml(coupon.discountValue)}クーポン</div>` : ""}
+          </div>
+          <div class="s24-preview-q">
+            <div class="s24-preview-q-title">Q1. 本日の総合満足度をお聞かせください <span class="req-mark">*必須</span></div>
+            <div class="s24-preview-opt">★ 1 〜 ★ 5 の5段階星評価（未選択から選択）</div>
+          </div>
+          ${questionsHtml}
+        `;
+      }
+
+      const metaDl = document.getElementById("s24-meta-dl");
+      if (metaDl) {
+        const previewPeriod = formatPeriodText({ ...survey, endsAt: effectiveEndsIso });
+        metaDl.innerHTML = `
+          <div><dt>対象店舗</dt><dd>${escapeHtml(survey.storeName)}</dd></div>
+          <div><dt>タイトル</dt><dd>${escapeHtml(survey.title)}</dd></div>
+          <div><dt>設問構成</dt><dd>Q1満足度 ＋ 独自 ${survey.questions?.length || 0} 問</dd></div>
+          <div><dt>現在の状態</dt><dd>${escapeHtml(badge.label)}</dd></div>
+          <div><dt>受付期間</dt><dd>${escapeHtml(previewPeriod)}</dd></div>
+        `;
+      }
+    };
+
+    if (isDraft) {
+      const preserveDraftEdits = (s24LoadedId === survey.id);
+      const prevEndsVal = preserveDraftEdits ? endsInput.value : toDatetimeLocalValue(survey.endsAt);
+      const prevCouponVal = preserveDraftEdits ? couponSelect.value : (survey.rewardCouponId || "");
+
+      endsInput.value = prevEndsVal;
+      if (!preserveDraftEdits) {
+        endsInput.classList.remove("user-invalid-fallback");
+        endsInput.setAttribute("aria-invalid", "false");
+        if (endsError) endsError.style.display = "none";
+      }
+
+      const coupons = SurveyRepository.getCoupons();
       couponSelect.replaceChildren();
       const noneOpt = document.createElement("option");
       noneOpt.value = "";
       noneOpt.textContent = "お礼クーポンを設定しない";
       couponSelect.appendChild(noneOpt);
-      SurveyRepository.getCoupons().forEach((c) => {
+      coupons.forEach((c) => {
         const opt = document.createElement("option");
         opt.value = c.id;
         opt.textContent = `${c.title}（${c.discountValue}）`;
         couponSelect.appendChild(opt);
       });
-      couponSelect.value = survey.rewardCouponId || "";
+      couponSelect.value = coupons.some(c => c.id === prevCouponVal) ? prevCouponVal : "";
+      s24LoadedId = survey.id;
+
+      const syncS24EndsValidation = (showErrors = false) => {
+        const parsed = parseDatetimeLocalIso(endsInput.value);
+        if (!parsed.ok) {
+          if (showErrors) {
+            endsInput.classList.add("user-invalid-fallback");
+            endsInput.setAttribute("aria-invalid", "true");
+            if (endsError) {
+              endsError.textContent = "公開終了日時の形式が正しくありません。";
+              endsError.style.display = "block";
+            }
+          }
+          return { valid: false, iso: null };
+        }
+        if (parsed.ms !== null && parsed.ms <= Date.now()) {
+          if (showErrors) {
+            endsInput.classList.add("user-invalid-fallback");
+            endsInput.setAttribute("aria-invalid", "true");
+            if (endsError) {
+              endsError.textContent = "公開終了日時は現在時刻（公開開始日時）より後の日時を指定してください。";
+              endsError.style.display = "block";
+            }
+          }
+          return { valid: false, iso: parsed.iso };
+        }
+        endsInput.classList.remove("user-invalid-fallback");
+        endsInput.setAttribute("aria-invalid", "false");
+        if (endsError) endsError.style.display = "none";
+        return { valid: true, iso: parsed.iso };
+      };
+
+      const refreshLivePreview = (showEndsErr = false) => {
+        const check = syncS24EndsValidation(showEndsErr);
+        renderS24PreviewAndMeta(couponSelect.value || null, check.valid ? check.iso : null);
+      };
+
+      endsInput.oninput = () => refreshLivePreview(true);
+      endsInput.onchange = () => refreshLivePreview(true);
+      couponSelect.onchange = () => refreshLivePreview(false);
+
+      refreshLivePreview(false);
 
       actionsEl.innerHTML = `
         <button type="button" id="s24-publish-btn" class="btn-primary">公開してQRコードを発行する</button>
@@ -1141,17 +1490,11 @@ window.MachirikuSurveyPages = (function () {
       `;
 
       document.getElementById("s24-publish-btn")?.addEventListener("click", () => {
-        const endsIso = endsInput.value ? new Date(endsInput.value).toISOString() : null;
-        if (endsIso && Date.parse(endsIso) <= Date.now()) {
-          endsInput.classList.add("user-invalid-fallback");
-          endsInput.setAttribute("aria-invalid", "true");
-          if (endsError) endsError.style.display = "block";
+        const endsCheck = syncS24EndsValidation(true);
+        if (!endsCheck.valid) {
           endsInput.focus();
           return;
         }
-        endsInput.classList.remove("user-invalid-fallback");
-        endsInput.setAttribute("aria-invalid", "false");
-        if (endsError) endsError.style.display = "none";
 
         openConfirmDialog({
           id: "s24-publish-confirm-dialog",
@@ -1161,19 +1504,22 @@ window.MachirikuSurveyPages = (function () {
           confirmLabel: "公開を確定する",
           onConfirm: () => {
             const res = SurveyRepository.publishSurvey(survey.id, {
-              endsAt: endsIso,
+              endsAt: endsCheck.iso,
               rewardCouponId: couponSelect.value || null
             });
             if (!res?.success) {
               showToast(res?.message || "公開に失敗しました");
               return;
             }
+            s24LoadedId = null;
             showToast("アンケートを公開し、店内掲示用QRコードを発行しました");
             window.location.href = surveyUrl("b06", { id: survey.id });
           }
         });
       });
     } else {
+      s24LoadedId = null;
+      renderS24PreviewAndMeta(survey.rewardCouponId, survey.endsAt);
       publishedBox.textContent = survey.surveyStatus === "OPEN"
         ? "このアンケートはすでに公開中です。店内掲示用QRコードの印刷や集計結果を確認できます。"
         : "このアンケートは受付終了済みです。集計結果画面で回答データを確認できます。";
@@ -1202,11 +1548,16 @@ window.MachirikuSurveyPages = (function () {
     const notFoundEl = document.getElementById("b06-not-found");
     const draftGateEl = document.getElementById("b06-draft-gate");
     const contentEl = document.getElementById("b06-content");
+    const badgeEl = document.getElementById("b06-status-badge");
 
     if (!survey) {
       notFoundEl.hidden = false;
       draftGateEl.hidden = true;
       contentEl.hidden = true;
+      if (badgeEl) {
+        badgeEl.hidden = true;
+        badgeEl.textContent = "";
+      }
       return true;
     }
 
@@ -1214,6 +1565,12 @@ window.MachirikuSurveyPages = (function () {
       notFoundEl.hidden = true;
       draftGateEl.hidden = false;
       contentEl.hidden = true;
+      if (badgeEl) {
+        const draftBadge = statusBadgeMeta("DRAFT");
+        badgeEl.hidden = false;
+        badgeEl.className = `badge-status ${draftBadge.cls}`;
+        badgeEl.textContent = draftBadge.label;
+      }
       const previewLink = document.getElementById("b06-to-preview-link");
       const editLink = document.getElementById("b06-to-edit-link");
       if (previewLink) previewLink.href = surveyUrl("s24", { id: survey.id });
@@ -1226,8 +1583,8 @@ window.MachirikuSurveyPages = (function () {
     contentEl.hidden = false;
 
     const badge = statusBadgeMeta(survey.surveyStatus);
-    const badgeEl = document.getElementById("b06-status-badge");
     if (badgeEl) {
+      badgeEl.hidden = false;
       badgeEl.className = `badge-status ${badge.cls}`;
       badgeEl.textContent = badge.label;
     }
@@ -1270,15 +1627,11 @@ window.MachirikuSurveyPages = (function () {
     const copyBtn = document.getElementById("b06-copy-url-btn");
     if (copyBtn) {
       copyBtn.onclick = async () => {
-        try {
-          if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(absoluteAnswerUrl);
-            showToast("回答用URLをクリップボードにコピーしました");
-          } else {
-            showToast(absoluteAnswerUrl);
-          }
-        } catch (_) {
-          showToast("URLをコピーできませんでした");
+        const copied = await copyTextWithFallback(absoluteAnswerUrl);
+        if (copied) {
+          showToast("回答用URLをクリップボードにコピーしました");
+        } else {
+          showToast("URLをコピーできませんでした（表示中のURLを手動でコピーしてください）");
         }
       };
     }
@@ -1337,8 +1690,9 @@ window.MachirikuSurveyPages = (function () {
     }
 
     const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+    const couponIssuable = coupon ? SurveyRepository.isCouponIssuable(coupon).ok : false;
 
-    const showComplete = (isJustSubmitted) => {
+    const showComplete = (isJustSubmitted, grantedCouponId = null) => {
       statusCard.hidden = true;
       formCard.hidden = true;
       completeCard.hidden = false;
@@ -1347,25 +1701,28 @@ window.MachirikuSurveyPages = (function () {
         ? `『${survey.storeName}』へのご感想を送信しました。`
         : "来店アンケートへのご回答は1アカウントにつき1回までとなります。");
 
+      const shownCoupon = isJustSubmitted
+        ? (grantedCouponId ? SurveyRepository.getCouponById(grantedCouponId) : null)
+        : (coupon && SurveyRepository.hasReceivedCoupon(coupon.id) ? coupon : null);
       const couponBox = document.getElementById("r03-complete-coupon-box");
       const walletLink = document.getElementById("r03-coupon-wallet-link");
-      if (coupon && couponBox && walletLink) {
+      if (shownCoupon && couponBox && walletLink) {
         couponBox.hidden = false;
         walletLink.hidden = false;
         couponBox.innerHTML = `
           <div class="coupon-ticket-card">
             <div class="coupon-ticket-left">
-              <div class="coupon-discount-val">${escapeHtml(coupon.discountValue)}</div>
-              <div>${escapeHtml(coupon.typeLabel || "特典")}</div>
+              <div class="coupon-discount-val">${escapeHtml(shownCoupon.discountValue)}</div>
+              <div>${escapeHtml(shownCoupon.typeLabel || "特典")}</div>
             </div>
             <div class="coupon-ticket-notch"></div>
             <div class="coupon-ticket-right">
               <div>
-                <h3 class="coupon-title">${escapeHtml(coupon.title)}</h3>
-                <div class="coupon-store-name">${escapeHtml(coupon.storeName)}</div>
-                <p class="form-hint-text">条件: ${escapeHtml(coupon.condition || "店頭スタッフにご提示ください")}</p>
+                <h3 class="coupon-title">${escapeHtml(shownCoupon.title)}</h3>
+                <div class="coupon-store-name">${escapeHtml(shownCoupon.storeName)}</div>
+                <p class="form-hint-text">条件: ${escapeHtml(shownCoupon.condition || "店頭スタッフにご提示ください")}</p>
               </div>
-              <div class="form-hint-text">有効期限: 〜${escapeHtml(coupon.expireDate || "")}</div>
+              <div class="form-hint-text">有効期限: 〜${escapeHtml(shownCoupon.expireDate || "")}</div>
             </div>
           </div>
         `;
@@ -1391,7 +1748,7 @@ window.MachirikuSurveyPages = (function () {
 
     const rewardBanner = document.getElementById("r03-reward-banner");
     if (rewardBanner) {
-      if (coupon) {
+      if (coupon && couponIssuable) {
         rewardBanner.hidden = false;
         rewardBanner.textContent = `回答特典：回答完了後に『${coupon.title}（${coupon.discountValue}）』を受け取れます。`;
       } else {
@@ -1493,6 +1850,20 @@ window.MachirikuSurveyPages = (function () {
 
     if (customWrap && customWrap.dataset.bound !== "true") {
       customWrap.dataset.bound = "true";
+      const clearBlockErrorIfRadio = (target) => {
+        if (!target || !target.matches('input[type="radio"]')) return;
+        const block = target.closest("[data-r03-q]");
+        if (!block) return;
+        block.classList.remove("is-invalid");
+        const msg = block.querySelector(".form-error-msg");
+        if (msg) {
+          msg.hidden = true;
+          msg.style.display = "none";
+        }
+      };
+      customWrap.addEventListener("change", (e) => {
+        clearBlockErrorIfRadio(e.target);
+      });
       customWrap.addEventListener("click", (e) => {
         const clr = e.target.closest("[data-clear-radio]");
         if (clr) {
@@ -1500,15 +1871,7 @@ window.MachirikuSurveyPages = (function () {
           customWrap.querySelectorAll(`input[name="${CSS.escape(name)}"]`).forEach((r) => { r.checked = false; });
           return;
         }
-        const block = e.target.closest("[data-r03-q]");
-        if (block && e.target.matches('input[type="radio"]')) {
-          block.classList.remove("is-invalid");
-          const msg = block.querySelector(".form-error-msg");
-          if (msg) {
-            msg.hidden = true;
-            msg.style.display = "none";
-          }
-        }
+        clearBlockErrorIfRadio(e.target);
       });
     }
 
@@ -1579,7 +1942,7 @@ window.MachirikuSurveyPages = (function () {
       }
 
       showToast(res.rewardCouponId ? "ご回答ありがとうございました。クーポンを獲得しました" : "ご回答ありがとうございました");
-      showComplete(true);
+      showComplete(true, res.rewardCouponId);
     };
 
     return true;
@@ -1589,6 +1952,7 @@ window.MachirikuSurveyPages = (function () {
   // B07 (S27): 来店アンケート集計
   // =========================================================================
   let b07CrossAxis = "age";
+  let b07SelectedSurveyId = null;
 
   function buildCrossRows(responses, axis) {
     const groups = new Map();
@@ -1646,15 +2010,25 @@ window.MachirikuSurveyPages = (function () {
       selectEl.appendChild(opt);
     });
 
-    const requestedId = String(params.id || "").trim();
-    const initialSurvey = (requestedId && surveys.find(s => s.id === requestedId))
+    const urlQueryId = (() => {
+      try {
+        return new URLSearchParams(window.location?.search || "").get("id") || "";
+      } catch (_) {
+        return "";
+      }
+    })().trim();
+    const requestedId = String(urlQueryId || params.id || "").trim();
+    const initialSurvey = (b07SelectedSurveyId && surveys.find(s => s.id === b07SelectedSurveyId))
+      || (requestedId && surveys.find(s => s.id === requestedId))
       || surveys.find(s => s.surveyStatus === "OPEN")
       || surveys[0];
+    b07SelectedSurveyId = initialSurvey.id;
     selectEl.value = initialSurvey.id;
 
     const renderDashboard = (surveyId) => {
-      const survey = SurveyRepository.getSurveyById(surveyId) || surveys[0];
+      const survey = SurveyRepository.getSurveyById(surveyId) || SurveyRepository.getSurveys()[0];
       if (!survey) return;
+      b07SelectedSurveyId = survey.id;
 
       const badge = statusBadgeMeta(survey.surveyStatus);
       const badgeEl = document.getElementById("b07-status-badge");
@@ -1691,7 +2065,9 @@ window.MachirikuSurveyPages = (function () {
 
       const responses = survey.responses || [];
       const count = responses.length;
-      const avg = count > 0 ? Number(survey.ratingAvg).toFixed(1) : "—";
+      const avg = count > 0
+        ? (responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / count).toFixed(1)
+        : "—";
       const posCount = responses.filter(r => Number(r.rating) >= 4).length;
       const posRate = count > 0 ? `${Math.round((posCount / count) * 100)}%` : "—";
 
@@ -1779,6 +2155,18 @@ window.MachirikuSurveyPages = (function () {
                 .map(r => (r.answers || []).find(a => a.questionId === q.id && a.optionId))
                 .filter(Boolean);
               const answeredTotal = qAnswers.length;
+              const knownOptionIds = new Set((q.options || []).map(o => o.id));
+              const deletedOptionCount = qAnswers.filter(a => !knownOptionIds.has(a.optionId)).length;
+              const optionRows = (q.options || []).map((opt) => ({
+                label: opt.optionText,
+                count: qAnswers.filter(a => a.optionId === opt.id).length
+              }));
+              if (deletedOptionCount > 0) {
+                optionRows.push({
+                  label: "その他の選択肢（削除済み）",
+                  count: deletedOptionCount
+                });
+              }
               return `
                 <div class="b07-q-result-card">
                   <div class="b07-q-result-head">
@@ -1786,14 +2174,13 @@ window.MachirikuSurveyPages = (function () {
                     <span class="qual-badge">単一選択式・有効回答 ${answeredTotal} 件</span>
                   </div>
                   <div class="b07-dist-list">
-                    ${(q.options || []).map((opt) => {
-                      const c = qAnswers.filter(a => a.optionId === opt.id).length;
-                      const pct = answeredTotal > 0 ? Math.round((c / answeredTotal) * 100) : 0;
+                    ${optionRows.map((row) => {
+                      const pct = answeredTotal > 0 ? Math.round((row.count / answeredTotal) * 100) : 0;
                       return `
-                        <div class="b07-dist-row">
-                          <span class="b07-dist-label">${escapeHtml(opt.optionText)}</span>
+                        <div class="b07-dist-row b07-dist-row-option">
+                          <span class="b07-dist-label">${escapeHtml(row.label)}</span>
                           <div class="b07-dist-track"><div class="b07-dist-fill" style="width:${pct}%;"></div></div>
-                          <span class="b07-dist-count">${c}件 (${pct}%)</span>
+                          <span class="b07-dist-count">${row.count}件 (${pct}%)</span>
                         </div>
                       `;
                     }).join("")}
@@ -1804,8 +2191,10 @@ window.MachirikuSurveyPages = (function () {
 
             const textEntries = responses
               .map((r) => {
-                const ans = (r.answers || []).find(a => a.questionId === q.id && a.textAnswer);
-                return ans ? { response: r, text: ans.textAnswer } : null;
+                const ans = (r.answers || []).find(
+                  a => a.questionId === q.id && typeof a.textAnswer === "string" && a.textAnswer.trim().length > 0
+                );
+                return ans ? { response: r, text: ans.textAnswer.trim() } : null;
               })
               .filter(Boolean);
 
@@ -1827,7 +2216,7 @@ window.MachirikuSurveyPages = (function () {
                         <span class="response-score">満足度 ★${Number(response.rating)}</span>
                         <span>${escapeHtml(meta)} ・ ${escapeHtml(formatDateTime(response.respondedAt))}</span>
                       </div>
-                      <p>${escapeHtml(text)}</p>
+                      <p class="b07-free-text-body">${escapeHtml(text)}</p>
                     </div>
                   `;
                 }).join("") : '<p class="sample-note">この設問への自由記述コメントはまだありません。</p>'}
@@ -1863,29 +2252,41 @@ window.MachirikuSurveyPages = (function () {
       };
 
       const crossTabs = document.getElementById("b07-cross-tabs");
+      const crossPanel = document.getElementById("b07-cross-panel");
+      const activateCrossTab = (btn) => {
+        if (!btn || !crossTabs) return;
+        b07CrossAxis = btn.getAttribute("data-b07-axis") || "age";
+        syncTabSelection(crossTabs, "[data-b07-axis]", (b) => b === btn, crossPanel);
+        renderCrossTable();
+      };
       if (crossTabs) {
-        crossTabs.querySelectorAll("[data-b07-axis]").forEach((btn) => {
-          btn.setAttribute("aria-selected", String(btn.getAttribute("data-b07-axis") === b07CrossAxis));
-        });
+        syncTabSelection(
+          crossTabs,
+          "[data-b07-axis]",
+          (btn) => btn.getAttribute("data-b07-axis") === b07CrossAxis,
+          crossPanel
+        );
         crossTabs.onclick = (e) => {
           const btn = e.target.closest("[data-b07-axis]");
-          if (!btn) return;
-          b07CrossAxis = btn.getAttribute("data-b07-axis") || "age";
-          crossTabs.querySelectorAll("[data-b07-axis]").forEach((b) => {
-            b.setAttribute("aria-selected", String(b === btn));
-          });
-          renderCrossTable();
+          if (btn) activateCrossTab(btn);
         };
+        bindTablistKeyboard(crossTabs, "[data-b07-axis]", activateCrossTab);
       }
 
       renderCrossTable();
     };
 
     selectEl.onchange = () => {
-      renderDashboard(selectEl.value);
+      b07SelectedSurveyId = selectEl.value;
+      try {
+        if (window.history && typeof window.history.replaceState === "function") {
+          window.history.replaceState(null, "", surveyUrl("b07", { id: b07SelectedSurveyId }));
+        }
+      } catch (_) {}
+      renderDashboard(b07SelectedSurveyId);
     };
 
-    renderDashboard(selectEl.value);
+    renderDashboard(b07SelectedSurveyId);
     return true;
   }
 

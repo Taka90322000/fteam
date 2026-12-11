@@ -83,13 +83,14 @@ window.MachirikuScreens = (function() {
     '#s02': '/property/detail.jsp',
     '#s03': '/property/vote.jsp',
     '#r01': '/property/vote.jsp',
+    '#s05': '/matching/progress.jsp',
     '#s08': '/property/apply.jsp',
     '#b01': '/property/apply.jsp',
+    '#b02': '/matching/applications.jsp',
     '#s11': '/property/manage.jsp',
     '#o01': '/property/manage.jsp',
     '#s07': '/property/analytics.jsp',
     '#o02': '/property/analytics.jsp',
-    '#s09': '/property/apply-list.jsp',
     '#o03': '/property/apply-list.jsp',
     '#o04': '/property/add.jsp',
     '#o05': '/property/add-confirm.jsp',
@@ -97,6 +98,10 @@ window.MachirikuScreens = (function() {
     '#o07': '/property/edit-confirm.jsp',
     '#o08': '/property/delete-confirm.jsp',
     '#o09': '/property/delete-complete.jsp',
+    '#o10': '/property/apply-detail.jsp',
+    '#s13': '/matching/offer.jsp',
+    '#s14': '/matching/contract.jsp',
+    '#s15': '/matching/opening-plan.jsp',
     '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',
@@ -116,6 +121,11 @@ window.MachirikuScreens = (function() {
       const qIdx = h.indexOf('?');
       const baseHash = (qIdx >= 0 ? h.slice(0, qIdx) : h).toLowerCase();
       const qs = qIdx >= 0 ? h.slice(qIdx) : '';
+      if (baseHash === '#s09') {
+        const curRole = store?.getState?.()?.currentRole || '';
+        const target = curRole === 'business' ? '/matching/applications.jsp' : '/property/apply-list.jsp';
+        return `${getAppContextPath()}${target}${qs}`;
+      }
       if (baseHash === '#s12') {
         const hasId = /(?:^\?|&)id=/.test(qs);
         return `${getAppContextPath()}${hasId ? '/property/edit.jsp' + qs : '/property/add.jsp'}`;

@@ -17,7 +17,9 @@ public final class SurveyViews {
     private SurveyViews() { }
 
     static void forward(HttpServletRequest req, HttpServletResponse res, String viewPath) throws Exception {
-        if (!"GET".equalsIgnoreCase(req.getMethod()) && !"POST".equalsIgnoreCase(req.getMethod())) {
+        String method = req.getMethod();
+        if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method) && !"HEAD".equalsIgnoreCase(method)) {
+            res.setHeader("Allow", "GET, POST, HEAD");
             res.sendError(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
             return;
         }

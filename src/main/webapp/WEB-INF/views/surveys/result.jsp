@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート集計 | マチリク" />
   <jsp:param name="description" value="店舗アンケートの回答数、平均満足度、設問別内訳、属性別クロス集計、お客様の自由記述コメントを確認します。" />
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
 
     <section id="b07-section" class="screen-view b07-view" data-screen="B07">
@@ -111,25 +111,27 @@
             </div>
 
             <div id="b07-cross-tabs" class="matching-tabs-scroller" role="tablist" aria-label="クロス集計軸の切替">
-              <button type="button" role="tab" id="b07-axis-age" class="matching-tab-btn" data-b07-axis="age" aria-selected="true">年代別</button>
-              <button type="button" role="tab" id="b07-axis-gender" class="matching-tab-btn" data-b07-axis="gender" aria-selected="false">性別別</button>
-              <button type="button" role="tab" id="b07-axis-municipality" class="matching-tab-btn" data-b07-axis="municipality" aria-selected="false">居住市区町村別</button>
+              <button type="button" role="tab" id="b07-axis-age" class="matching-tab-btn" data-b07-axis="age" aria-selected="true" aria-controls="b07-cross-panel" tabindex="0">年代別</button>
+              <button type="button" role="tab" id="b07-axis-gender" class="matching-tab-btn" data-b07-axis="gender" aria-selected="false" aria-controls="b07-cross-panel" tabindex="-1">性別別</button>
+              <button type="button" role="tab" id="b07-axis-municipality" class="matching-tab-btn" data-b07-axis="municipality" aria-selected="false" aria-controls="b07-cross-panel" tabindex="-1">居住市区町村別</button>
             </div>
 
-            <div tabindex="0" role="region" aria-labelledby="b07-cross-caption" class="data-table-wrapper b07-table-region">
-              <table class="shadcn-table b07-cross-table">
-                <caption id="b07-cross-caption" class="b07-table-caption">年代別の来店アンケート回答数・平均満足度・構成比</caption>
-                <thead>
-                  <tr>
-                    <th scope="col" id="b07-cross-col-label">年代</th>
-                    <th scope="col">回答数</th>
-                    <th scope="col">構成比</th>
-                    <th scope="col">平均満足度</th>
-                    <th scope="col">高評価率（★4以上）</th>
-                  </tr>
-                </thead>
-                <tbody id="b07-cross-tbody"></tbody>
-              </table>
+            <div id="b07-cross-panel" role="tabpanel" aria-labelledby="b07-axis-age">
+              <div tabindex="0" role="region" aria-labelledby="b07-cross-caption" class="data-table-wrapper b07-table-region">
+                <table class="shadcn-table b07-cross-table">
+                  <caption id="b07-cross-caption" class="b07-table-caption">年代別の来店アンケート回答数・平均満足度・構成比</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col" id="b07-cross-col-label">年代</th>
+                      <th scope="col">回答数</th>
+                      <th scope="col">構成比</th>
+                      <th scope="col">平均満足度</th>
+                      <th scope="col">高評価率（★4以上）</th>
+                    </tr>
+                  </thead>
+                  <tbody id="b07-cross-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </section>
         </div>
@@ -138,5 +140,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261211_survey_v1" />
+  <jsp:param name="assetVersion" value="20261212_survey_v2" />
 </jsp:include>
