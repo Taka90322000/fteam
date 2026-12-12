@@ -1482,6 +1482,20 @@ window.MachirikuSurveyPages = (function () {
   // S24: アンケート公開前確認・プレビュー
   // =========================================================================
   let s24LoadedId = null;
+  let s24TryState = { surveyId: null, rating: 0, picked: {}, texts: {}, scrollTop: 0 };
+
+  const S24_GIFT_ICON_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5" rx="1"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
+  const S24_STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2.5 15.09 8.76 22 9.77 17 14.64 18.18 21.52 12 18.27 5.82 21.52 7 14.64 2 9.77 8.91 8.76 12 2.5"/></svg>';
+
+  function formatS24PeriodShort(survey, effectiveEndsIso) {
+    if (!survey) return "";
+    if (survey.surveyStatus === "DRAFT") {
+      return effectiveEndsIso ? `公開確定〜${formatDateTime(effectiveEndsIso)}` : "公開確定〜無期限";
+    }
+    const startText = survey.startsAt ? formatDateTime(survey.startsAt) : "開始済み";
+    const endText = effectiveEndsIso ? formatDateTime(effectiveEndsIso) : "無期限";
+    return `${startText}〜${endText}`;
+  }
 
   function hydrateS24(params = {}) {
     if (!document.getElementById("s24-section")) return false;
@@ -1495,6 +1509,7 @@ window.MachirikuSurveyPages = (function () {
 
     if (!survey) {
       s24LoadedId = null;
+      s24TryState = { surveyId: null, rating: 0, picked: {}, texts: {}, scrollTop: 0 };
       notFoundEl.hidden = false;
       contentEl.hidden = true;
       if (badgeEl) {
@@ -1504,15 +1519,28 @@ window.MachirikuSurveyPages = (function () {
       return true;
     }
 
+    if (s24TryState.surveyId !== survey.id) {
+      s24TryState = { surveyId: survey.id, rating: 0, picked: {}, texts: {}, scrollTop: 0 };
+    }
+
     notFoundEl.hidden = true;
     contentEl.hidden = false;
 
     const badge = statusBadgeMeta(survey.surveyStatus);
     if (badgeEl) {
       badgeEl.hidden = false;
-      badgeEl.className = `badge-status ${badge.cls}`;
+      badgeEl.className = `s24-status-pill ${badge.cls}`;
       badgeEl.textContent = badge.label;
     }
+
+    const isDraft = survey.surveyStatus === "DRAFT";
+    const publishStepEl = document.getElementById("s24-step-publish");
+    if (publishStepEl) {
+      publishStepEl.classList.toggle("is-done", !isDraft);
+      const numEl = publishStepEl.querySelector?.(".s24-step-num");
+      if (numEl) numEl.textContent = isDraft ? "3" : "✓";
+    }
+    setText("s24-publish-heading", isDraft ? "公開設定・確定" : "公開状況・操作");
 
     const settingsBox = document.getElementById("s24-publish-settings");
     const endsInput = document.getElementById("s24-ends-at");
@@ -1521,64 +1549,163 @@ window.MachirikuSurveyPages = (function () {
     const lockWarn = document.getElementById("s24-lock-warning");
     const publishedBox = document.getElementById("s24-already-published-box");
     const actionsEl = document.getElementById("s24-actions");
+    const phoneEl = document.getElementById("s24-phone-preview");
 
-    const isDraft = survey.surveyStatus === "DRAFT";
     settingsBox.hidden = !isDraft;
     lockWarn.hidden = !isDraft;
     publishedBox.hidden = isDraft;
 
+    const totalQ = 1 + (survey.questions?.length || 0);
+    const reqCount = 1 + (survey.questions || []).filter(q => q.answerKind === "SINGLE" && q.isRequired).length;
+
+    const bindS24PhoneEvents = () => {
+      if (!phoneEl || phoneEl.dataset.bound === "true") return;
+      phoneEl.dataset.bound = "true";
+      phoneEl.addEventListener("click", (e) => {
+        const starBtn = e.target.closest("[data-s24-try-star]");
+        if (starBtn) {
+          const val = Number(starBtn.getAttribute("data-s24-try-star"));
+          s24TryState.rating = val;
+          phoneEl.querySelectorAll("[data-s24-try-star]").forEach((b) => {
+            const n = Number(b.getAttribute("data-s24-try-star"));
+            b.classList.toggle("is-lit", n <= val);
+            b.setAttribute("aria-pressed", String(n === val));
+          });
+          return;
+        }
+        const optBtn = e.target.closest("[data-s24-try-opt]");
+        if (optBtn) {
+          const qId = optBtn.getAttribute("data-s24-try-q");
+          const optId = optBtn.getAttribute("data-s24-try-opt");
+          const isReq = optBtn.getAttribute("data-s24-try-req") === "true";
+          const nextPicked = (!isReq && s24TryState.picked[qId] === optId) ? "" : optId;
+          s24TryState.picked[qId] = nextPicked;
+          const group = optBtn.closest("[data-s24-q-group]");
+          group?.querySelectorAll("[data-s24-try-opt]").forEach((b) => {
+            const picked = b.getAttribute("data-s24-try-opt") === nextPicked;
+            b.classList.toggle("is-picked", picked);
+            b.setAttribute("aria-pressed", String(picked));
+          });
+          return;
+        }
+        if (e.target.closest("[data-s24-mock-submit]")) {
+          showToast("プレビューのため送信は行われません（操作感の確認用）");
+        }
+      });
+      phoneEl.addEventListener("input", (e) => {
+        const ta = e.target.closest("[data-s24-try-text]");
+        if (ta) {
+          const qId = ta.getAttribute("data-s24-try-text");
+          if (qId) s24TryState.texts[qId] = ta.value;
+        }
+      });
+      phoneEl.addEventListener("scroll", (e) => {
+        if (e.target && e.target.classList?.contains("s24-phone-scroll")) {
+          s24TryState.scrollTop = e.target.scrollTop;
+        }
+      }, { capture: true, passive: true });
+    };
+
+    bindS24PhoneEvents();
+
     const renderS24PreviewAndMeta = (effectiveCouponId, effectiveEndsIso) => {
       const coupon = SurveyRepository.getCouponById(effectiveCouponId);
-      const phoneEl = document.getElementById("s24-phone-preview");
+      const periodShort = formatS24PeriodShort(survey, effectiveEndsIso);
+
       if (phoneEl) {
+        const starsHtml = [1, 2, 3, 4, 5].map((n) => `
+          <button type="button" class="s24-try-star-btn ${n <= s24TryState.rating ? "is-lit" : ""}" data-s24-try-star="${n}" aria-label="${n}点" aria-pressed="${s24TryState.rating === n ? "true" : "false"}">${S24_STAR_SVG}</button>
+        `).join("");
+
         const questionsHtml = (survey.questions || []).map((q) => {
           if (q.answerKind === "SINGLE") {
+            const pickedId = s24TryState.picked[q.id] || "";
             return `
-              <div class="s24-preview-q">
-                <div class="s24-preview-q-title">
-                  Q${q.questionNo}. ${escapeHtml(q.questionText)}
-                  ${q.isRequired ? '<span class="req-mark">*必須</span>' : '<span class="opt-mark">（任意）</span>'}
+              <div class="s24-phone-q-card">
+                <div class="s24-phone-q-head">
+                  <span>Q${q.questionNo}. ${escapeHtml(q.questionText)}</span>
+                  ${q.isRequired ? '<span class="s24-badge-req">必須</span>' : '<span class="s24-badge-opt">任意</span>'}
                 </div>
-                <div class="s24-preview-options">
-                  ${(q.options || []).map(o => `<div class="s24-preview-opt">○ ${escapeHtml(o.optionText)}</div>`).join("")}
+                <div class="s24-try-options" data-s24-q-group="${escapeHtml(q.id)}">
+                  ${(q.options || []).map((o) => {
+                    const isPicked = pickedId === o.id;
+                    return `
+                      <button type="button" class="s24-try-opt-btn ${isPicked ? "is-picked" : ""}" data-s24-try-q="${escapeHtml(q.id)}" data-s24-try-opt="${escapeHtml(o.id)}" data-s24-try-req="${q.isRequired ? "true" : "false"}" aria-pressed="${isPicked ? "true" : "false"}">
+                        <span class="s24-try-radio-dot" aria-hidden="true"></span>
+                        <span>${escapeHtml(o.optionText)}</span>
+                      </button>
+                    `;
+                  }).join("")}
                 </div>
               </div>
             `;
           }
           return `
-            <div class="s24-preview-q">
-              <div class="s24-preview-q-title">
-                Q${q.questionNo}. ${escapeHtml(q.questionText)} <span class="opt-mark">（任意・自由記述）</span>
+            <div class="s24-phone-q-card">
+              <div class="s24-phone-q-head">
+                <span>Q${q.questionNo}. ${escapeHtml(q.questionText)}</span>
+                <span class="s24-badge-opt">任意</span>
               </div>
-              <div class="s24-preview-opt">自由記述入力欄（最大1000文字）</div>
+              <textarea class="s24-phone-textarea" data-s24-try-text="${escapeHtml(q.id)}" maxlength="1000" aria-label="Q${q.questionNo} 自由記述プレビュー" placeholder="ご自由にお書きください（最大1,000文字）">${escapeHtml(s24TryState.texts[q.id] || "")}</textarea>
             </div>
           `;
         }).join("");
 
+        const couponBannerHtml = coupon ? `
+          <div id="s24-phone-coupon-banner" class="s24-phone-coupon-banner">
+            <span class="s24-phone-coupon-icon" aria-hidden="true">${S24_GIFT_ICON_SVG}</span>
+            <div>
+              <strong class="s24-phone-coupon-title">回答お礼クーポン付き</strong>
+              <span id="s24-phone-coupon-text">${escapeHtml(coupon.title)}（${escapeHtml(coupon.discountValue)}）</span>
+            </div>
+          </div>
+        ` : "";
+
+        const prevScrollEl = phoneEl.querySelector?.(".s24-phone-scroll");
+        if (prevScrollEl && typeof prevScrollEl.scrollTop === "number") {
+          s24TryState.scrollTop = prevScrollEl.scrollTop;
+        }
+
         phoneEl.innerHTML = `
-          <div class="s24-preview-head">
-            <div class="s24-preview-store">${escapeHtml(survey.storeName)}</div>
-            <h3 class="s24-preview-title">${escapeHtml(survey.title)}</h3>
-            ${survey.description ? `<p class="s24-preview-desc">${escapeHtml(survey.description)}</p>` : ""}
-            ${coupon ? `<div class="apply-summary-pill is-replied">回答特典: ${escapeHtml(coupon.discountValue)}クーポン</div>` : ""}
+          <div class="s24-phone-top" aria-hidden="true">
+            <span class="s24-phone-notch"></span>
           </div>
-          <div class="s24-preview-q">
-            <div class="s24-preview-q-title">Q1. 本日の総合満足度をお聞かせください <span class="req-mark">*必須</span></div>
-            <div class="s24-preview-opt">★ 1 〜 ★ 5 の5段階星評価（未選択から選択）</div>
+          <div class="s24-phone-scroll" tabindex="0" aria-label="スマートフォン回答画面プレビュー（スクロール可能）">
+            <div class="s24-phone-appbar">
+              <span class="s24-phone-store-tag">${escapeHtml(survey.storeName)}</span>
+              <h3 class="s24-phone-survey-title">${escapeHtml(survey.title)}</h3>
+              ${survey.description ? `<p class="s24-phone-survey-desc">${escapeHtml(survey.description)}</p>` : ""}
+            </div>
+            <div class="s24-phone-body">
+              ${couponBannerHtml}
+              <div class="s24-phone-q-card">
+                <div class="s24-phone-q-head">
+                  <span>Q1. 本日の店舗の総合満足度をお聞かせください</span>
+                  <span class="s24-badge-req">必須</span>
+                </div>
+                <div class="s24-try-stars" role="group" aria-label="星評価プレビュー">${starsHtml}</div>
+              </div>
+              ${questionsHtml}
+              <button type="button" class="s24-phone-submit-mock" data-s24-mock-submit="true">回答を送信する（プレビュー）</button>
+              <div id="s24-phone-period-foot" class="s24-phone-period-foot">受付期間：${escapeHtml(periodShort)}</div>
+            </div>
           </div>
-          ${questionsHtml}
         `;
+
+        const nextScrollEl = phoneEl.querySelector?.(".s24-phone-scroll");
+        if (nextScrollEl && s24TryState.scrollTop > 0) {
+          nextScrollEl.scrollTop = s24TryState.scrollTop;
+        }
       }
 
       const metaDl = document.getElementById("s24-meta-dl");
       if (metaDl) {
-        const previewPeriod = formatPeriodText({ ...survey, endsAt: effectiveEndsIso });
         metaDl.innerHTML = `
-          <div><dt>対象店舗</dt><dd>${escapeHtml(survey.storeName)}</dd></div>
-          <div><dt>タイトル</dt><dd>${escapeHtml(survey.title)}</dd></div>
-          <div><dt>設問構成</dt><dd>Q1満足度 ＋ 独自 ${survey.questions?.length || 0} 問</dd></div>
-          <div><dt>現在の状態</dt><dd>${escapeHtml(badge.label)}</dd></div>
-          <div><dt>受付期間</dt><dd>${escapeHtml(previewPeriod)}</dd></div>
+          <div class="s24-kv-row"><dt>対象店舗</dt><dd>${escapeHtml(survey.storeName)}</dd></div>
+          <div class="s24-kv-row"><dt>タイトル</dt><dd>${escapeHtml(survey.title)}</dd></div>
+          <div class="s24-kv-row"><dt>設問構成</dt><dd>合計 ${totalQ} 問（必須 ${reqCount} 問）</dd></div>
+          <div class="s24-kv-row"><dt>受付期間</dt><dd>${escapeHtml(periodShort)}</dd></div>
+          <div class="s24-kv-row"><dt>お礼クーポン</dt><dd>${coupon ? escapeHtml(coupon.discountValue) : "なし"}</dd></div>
         `;
       }
     };
@@ -1592,10 +1719,12 @@ window.MachirikuSurveyPages = (function () {
       if (!preserveDraftEdits) {
         endsInput.classList.remove("user-invalid-fallback");
         endsInput.setAttribute("aria-invalid", "false");
+        endsInput.removeAttribute("aria-describedby");
         if (endsError) endsError.style.display = "none";
       }
 
-      const coupons = SurveyRepository.getCoupons();
+      const syncedCoupons = SurveyRepository.syncCoupons();
+      const coupons = syncedCoupons.coupons || SurveyRepository.getCoupons();
       couponSelect.replaceChildren();
       const noneOpt = document.createElement("option");
       noneOpt.value = "";
@@ -1616,6 +1745,7 @@ window.MachirikuSurveyPages = (function () {
           if (showErrors) {
             endsInput.classList.add("user-invalid-fallback");
             endsInput.setAttribute("aria-invalid", "true");
+            endsInput.setAttribute("aria-describedby", "s24-ends-error");
             if (endsError) {
               endsError.textContent = "公開終了日時の形式が正しくありません。";
               endsError.style.display = "block";
@@ -1627,6 +1757,7 @@ window.MachirikuSurveyPages = (function () {
           if (showErrors) {
             endsInput.classList.add("user-invalid-fallback");
             endsInput.setAttribute("aria-invalid", "true");
+            endsInput.setAttribute("aria-describedby", "s24-ends-error");
             if (endsError) {
               endsError.textContent = "公開終了日時は現在時刻（公開開始日時）より後の日時を指定してください。";
               endsError.style.display = "block";
@@ -1636,6 +1767,7 @@ window.MachirikuSurveyPages = (function () {
         }
         endsInput.classList.remove("user-invalid-fallback");
         endsInput.setAttribute("aria-invalid", "false");
+        endsInput.removeAttribute("aria-describedby");
         if (endsError) endsError.style.display = "none";
         return { valid: true, iso: parsed.iso };
       };
@@ -1652,9 +1784,11 @@ window.MachirikuSurveyPages = (function () {
       refreshLivePreview(false);
 
       actionsEl.innerHTML = `
-        <button type="button" id="s24-publish-btn" class="btn-primary">公開してQRコードを発行する</button>
-        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b05", { id: survey.id }))}">内容を修正する</a>
-        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+        <button type="button" id="s24-publish-btn" class="s24-btn s24-btn-primary">公開してQRコードを発行する</button>
+        <div class="s24-secondary-row">
+          <a class="s24-btn s24-btn-secondary" href="${escapeHtml(surveyUrl("b05", { id: survey.id }))}">内容を修正する</a>
+          <a class="s24-btn s24-btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+        </div>
       `;
 
       document.getElementById("s24-publish-btn")?.addEventListener("click", () => {
@@ -1666,9 +1800,9 @@ window.MachirikuSurveyPages = (function () {
 
         openConfirmDialog({
           id: "s24-publish-confirm-dialog",
-          title: "アンケートを公開してQRコードを発行しますか？",
+          title: "この内容でアンケートを公開しますか？",
           subtitle: `${survey.storeName} / ${survey.title}`,
-          desc: "公開確定後は設問・選択肢・タイトルの編集ができなくなります。よろしければ「公開を確定する」を押してください。",
+          desc: "公開すると回答受付が開始され、店内掲示用QRコード（卓上POP）が発行されます。公開後は設問の編集ができなくなります。",
           confirmLabel: "公開を確定する",
           onConfirm: () => {
             const res = SurveyRepository.publishSurvey(survey.id, {
@@ -1693,9 +1827,11 @@ window.MachirikuSurveyPages = (function () {
         : "このアンケートは受付終了済みです。集計結果画面で回答データを確認できます。";
 
       actionsEl.innerHTML = `
-        ${survey.surveyStatus === "OPEN" ? `<a class="btn-primary" href="${escapeHtml(surveyUrl("b06", { id: survey.id }))}">店内掲示用QRを開く</a>` : ""}
-        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b07", { id: survey.id }))}">集計結果を見る</a>
-        <a class="btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+        ${survey.surveyStatus === "OPEN" ? `<a class="s24-btn s24-btn-primary" href="${escapeHtml(surveyUrl("b06", { id: survey.id }))}">店内掲示用QRを開く</a>` : ""}
+        <div class="s24-secondary-row">
+          <a class="s24-btn s24-btn-secondary" href="${escapeHtml(surveyUrl("b07", { id: survey.id }))}">集計結果を見る</a>
+          <a class="s24-btn s24-btn-secondary" href="${escapeHtml(surveyUrl("b04"))}">管理一覧へ戻る</a>
+        </div>
       `;
     }
     return true;

@@ -3,7 +3,7 @@
   <jsp:param name="title" value="店内掲示用QR | マチリク" />
   <jsp:param name="description" value="テーブルやレジ横に掲示できる印刷対応の来店アンケート卓上POPとQRコードを表示します。" />
   <jsp:param name="pageScreenId" value="s25" />
-  <jsp:param name="assetVersion" value="20261212_survey_v7" />
+  <jsp:param name="assetVersion" value="20261212_survey_v9" />
 </jsp:include>
 
     <section id="b06-section" class="screen-view b06-view" data-screen="B06">
@@ -81,5 +81,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s25" />
-  <jsp:param name="assetVersion" value="20261212_survey_v7" />
+  <jsp:param name="assetVersion" value="20261212_survey_v9" />
 </jsp:include>
