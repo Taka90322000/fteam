@@ -129,6 +129,9 @@ window.MachirikuSurveyPages = (function () {
     closeSurvey(surveyId) {
       return this.getStore()?.closeSurvey?.(surveyId);
     },
+    deleteSurvey(surveyId) {
+      return this.getStore()?.deleteSurvey?.(surveyId);
+    },
     submitResponse(surveyId, payload) {
       return this.getStore()?.submitSurveyResponse?.(surveyId, payload);
     }
@@ -192,6 +195,14 @@ window.MachirikuSurveyPages = (function () {
     if (Number.isNaN(d.getTime())) return String(raw);
     const pad = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatDateOnly(raw) {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
   }
 
   function toDatetimeLocalValue(raw) {
@@ -348,13 +359,13 @@ window.MachirikuSurveyPages = (function () {
     });
   }
 
-  function openConfirmDialog({ id = "survey-confirm-dialog", title, subtitle = "", detailHtml = "", desc, confirmLabel = "確定する", confirmClass = "btn-primary", onConfirm }) {
+  function openConfirmDialog({ id = "survey-confirm-dialog", dialogClass = "", title, subtitle = "", detailHtml = "", desc, cancelClass = "btn-secondary", confirmLabel = "確定する", confirmClass = "btn-primary", onConfirm }) {
     const prev = document.getElementById(id);
     if (prev) prev.remove();
 
     const dialog = document.createElement("dialog");
     dialog.id = id;
-    dialog.className = "o01-confirm-dialog";
+    dialog.className = dialogClass ? `o01-confirm-dialog ${dialogClass}` : "o01-confirm-dialog";
     dialog.setAttribute("closedby", "any");
     dialog.setAttribute("aria-labelledby", `${id}-title`);
     dialog.innerHTML = `
@@ -364,7 +375,7 @@ window.MachirikuSurveyPages = (function () {
         ${detailHtml || ""}
         <p class="o01-dialog-desc">${escapeHtml(desc)}</p>
         <div class="o01-dialog-actions">
-          <button type="submit" value="cancel" class="btn-secondary o01-dialog-cancel" autofocus>キャンセル</button>
+          <button type="submit" value="cancel" class="${escapeHtml(cancelClass)} o01-dialog-cancel" autofocus>キャンセル</button>
           <button type="submit" value="confirm" class="${escapeHtml(confirmClass)} o01-dialog-confirm">${escapeHtml(confirmLabel)}</button>
         </div>
       </form>
@@ -418,6 +429,39 @@ window.MachirikuSurveyPages = (function () {
   let b04FilterStatus = "ALL";
   let b04FilterStore = "ALL";
   let b04FilterKeyword = "";
+  let b04SortBy = "status_priority";
+
+  const B04_STATUS_ORDER = { OPEN: 0, DRAFT: 1, CLOSED: 2 };
+  const B04_QR_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3z"/><path d="M17 17h4v4h-4z"/></svg>';
+  const B04_GIFT_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8"/><path d="M2 7h20v5H2z"/><path d="M12 22V7"/></svg>';
+  const B04_STORE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>';
+  const B04_CALENDAR_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
+  const B04_STAR_ICON_SVG = '<svg class="b04-mini-star" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/></svg>';
+  const B04_TRASH_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+
+  function b04StatusMeta(status) {
+    if (status === "OPEN") return { cls: "is-open", label: "公開中" };
+    if (status === "CLOSED") return { cls: "is-closed", label: "受付終了" };
+    return { cls: "is-draft", label: "下書き" };
+  }
+
+  function formatB04PeriodText(survey) {
+    if (!survey) return "";
+    if (survey.surveyStatus === "DRAFT") {
+      return survey.endsAt ? `公開前（予定終了: ${formatDateTime(survey.endsAt)}）` : "公開前（下書き）";
+    }
+    const startText = survey.startsAt ? formatDateOnly(survey.startsAt) : "開始済み";
+    if (survey.surveyStatus === "CLOSED") {
+      return survey.endsAt ? `${startText} 〜 ${formatDateOnly(survey.endsAt)}（終了）` : `${startText} 〜 受付終了`;
+    }
+    const endText = survey.endsAt ? formatDateTime(survey.endsAt) : "無期限";
+    return `${startText} 〜 ${endText}`;
+  }
+
+  function getSurveyUpdatedTs(survey) {
+    const ms = Date.parse(survey?.updatedAt || survey?.createdAt || "");
+    return Number.isFinite(ms) ? ms : 0;
+  }
 
   function renderB04List() {
     const surveys = SurveyRepository.getSurveys();
@@ -432,14 +476,31 @@ window.MachirikuSurveyPages = (function () {
       return true;
     });
 
+    filtered.sort((a, b) => {
+      if (b04SortBy === "status_priority") {
+        const diff = (B04_STATUS_ORDER[a.surveyStatus] ?? 9) - (B04_STATUS_ORDER[b.surveyStatus] ?? 9);
+        if (diff !== 0) return diff;
+        return getSurveyUpdatedTs(b) - getSurveyUpdatedTs(a);
+      }
+      if (b04SortBy === "responses_desc") {
+        const aCnt = Array.isArray(a.responses) ? a.responses.length : 0;
+        const bCnt = Array.isArray(b.responses) ? b.responses.length : 0;
+        if (bCnt !== aCnt) return bCnt - aCnt;
+        return getSurveyUpdatedTs(b) - getSurveyUpdatedTs(a);
+      }
+      return getSurveyUpdatedTs(b) - getSurveyUpdatedTs(a);
+    });
+
     setText("b04-visible-count", filtered.length);
     const emptyEl = document.getElementById("b04-empty-state");
     const listEl = document.getElementById("b04-survey-list");
+    const resetBtn = document.getElementById("b04-reset-filters-btn");
     if (!listEl || !emptyEl) return;
 
     if (!filtered.length) {
       listEl.replaceChildren();
       emptyEl.hidden = false;
+      if (resetBtn) resetBtn.hidden = surveys.length === 0;
       setText("b04-empty-title", surveys.length ? "条件に一致するアンケートはありません" : "来店アンケートはまだありません");
       setText("b04-empty-desc", surveys.length
         ? "状態タブや検索条件を変更するか、新しいアンケートを作成してください。"
@@ -449,53 +510,72 @@ window.MachirikuSurveyPages = (function () {
 
     emptyEl.hidden = true;
     listEl.innerHTML = filtered.map((s) => {
-      const badge = statusBadgeMeta(s.surveyStatus);
+      const meta = b04StatusMeta(s.surveyStatus);
       const coupon = SurveyRepository.getCouponById(s.rewardCouponId);
       const totalQuestions = 1 + (s.questions?.length || 0);
-      const periodLabel = formatPeriodText(s);
+      const periodLabel = formatB04PeriodText(s);
       const responses = Array.isArray(s.responses) ? s.responses : [];
       const respCount = responses.length;
       const directAvg = respCount > 0
         ? (responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / respCount).toFixed(1)
         : "—";
 
-      let actionsHtml = "";
-      if (s.surveyStatus === "DRAFT") {
-        actionsHtml = `
-          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b05", { id: s.id }))}">下書きを編集</a>
-          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">公開前プレビューへ</a>
+      const rightMetricsHtml = s.surveyStatus === "DRAFT"
+        ? `<div class="b04-draft-hint">更新 ${escapeHtml(formatDateTime(s.updatedAt || s.createdAt))}</div>`
+        : `
+          <div class="b04-card-metrics">
+            <div class="b04-mini-stat">
+              <span class="b04-mini-stat-label">回答数</span>
+              <span class="b04-mini-stat-val">${respCount}<small>件</small></span>
+            </div>
+            <div class="b04-mini-stat">
+              <span class="b04-mini-stat-label">平均満足度</span>
+              <span class="b04-mini-stat-val">${B04_STAR_ICON_SVG}${directAvg}</span>
+            </div>
+          </div>
         `;
-      } else if (s.surveyStatus === "OPEN") {
+
+      let actionsHtml = "";
+      if (s.surveyStatus === "OPEN") {
         actionsHtml = `
-          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("b06", { id: s.id }))}">QRコード表示</a>
-          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
-          <button type="button" class="btn-secondary btn-sm btn-danger-outline" data-b04-close="${escapeHtml(s.id)}">受付終了</button>
+          <a class="b04-btn b04-btn-secondary b04-btn-sm" href="${escapeHtml(surveyUrl("b06", { id: s.id }))}">${B04_QR_ICON_SVG}QRコード</a>
+          <a class="b04-btn b04-btn-primary b04-btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計を見る</a>
+          <button type="button" class="b04-btn b04-btn-ghost-danger b04-btn-sm" data-b04-close="${escapeHtml(s.id)}">受付終了</button>
+        `;
+      } else if (s.surveyStatus === "DRAFT") {
+        actionsHtml = `
+          <a class="b04-btn b04-btn-secondary b04-btn-sm" href="${escapeHtml(surveyUrl("b05", { id: s.id }))}">編集</a>
+          <a class="b04-btn b04-btn-primary b04-btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">プレビュー・公開へ</a>
+          <button type="button" class="b04-btn b04-btn-icon-danger b04-btn-sm" data-b04-delete="${escapeHtml(s.id)}" aria-label="${escapeHtml(s.title)} の下書きを削除" title="下書きを削除">${B04_TRASH_ICON_SVG}</button>
         `;
       } else {
         actionsHtml = `
-          <a class="btn-secondary btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">設問内容を確認</a>
-          <a class="btn-primary btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計結果を見る</a>
+          <a class="b04-btn b04-btn-secondary b04-btn-sm" href="${escapeHtml(surveyUrl("s24", { id: s.id }))}">設問を確認</a>
+          <a class="b04-btn b04-btn-primary b04-btn-sm" href="${escapeHtml(surveyUrl("b07", { id: s.id }))}">集計を見る</a>
         `;
       }
 
+      const couponBadge = coupon
+        ? `<span class="b04-coupon-pill">${B04_GIFT_ICON_SVG}お礼クーポン: ${escapeHtml(coupon.discountValue)}</span>`
+        : "";
+
       return `
-        <article class="detail-card apply-item-card">
-          <div class="apply-item-head">
-            <div class="apply-item-main">
-              <div class="apply-item-meta">
-                <span class="badge-status ${escapeHtml(badge.cls)}">${escapeHtml(badge.label)}</span>
-                <span class="qual-badge">全${totalQuestions}問（Q1満足度＋独自${s.questions?.length || 0}問）</span>
-                ${coupon ? `<span class="apply-summary-pill is-replied">お礼クーポン: ${escapeHtml(coupon.discountValue)}</span>` : ""}
-              </div>
-              <h2 class="apply-item-title">${escapeHtml(s.title)}</h2>
-              <div class="apply-item-prop">${escapeHtml(s.storeName)} ／ ${escapeHtml(periodLabel)}</div>
-              <div class="b04-card-stats">
-                <span>回答数: <strong>${respCount}</strong> 件</span>
-                <span>平均満足度: <strong>${directAvg}</strong> / 5.0</span>
-                <span>更新: ${escapeHtml(formatDateTime(s.updatedAt || s.createdAt))}</span>
-              </div>
+        <article class="b04-survey-card ${escapeHtml(meta.cls)}">
+          <div class="b04-card-main">
+            <div class="b04-card-badges">
+              <span class="b04-status-badge ${escapeHtml(meta.cls)}">${escapeHtml(meta.label)}</span>
+              <span class="b04-meta-pill">全${totalQuestions}問</span>
+              ${couponBadge}
             </div>
-            <div class="matching-card-actions">
+            <h2 class="b04-card-title">${escapeHtml(s.title)}</h2>
+            <div class="b04-card-meta-line">
+              <span class="b04-meta-item">${B04_STORE_ICON_SVG}${escapeHtml(s.storeName)}</span>
+              <span class="b04-meta-item">${B04_CALENDAR_ICON_SVG}${escapeHtml(periodLabel)}</span>
+            </div>
+          </div>
+          <div class="b04-card-right">
+            ${rightMetricsHtml}
+            <div class="b04-card-actions">
               ${actionsHtml}
             </div>
           </div>
@@ -529,6 +609,9 @@ window.MachirikuSurveyPages = (function () {
     setText("b04-kpi-responses", totalResponses);
     setText("b04-kpi-rating", overallAvg);
 
+    const livePill = document.getElementById("b04-kpi-live-pill");
+    if (livePill) livePill.hidden = openCount === 0;
+
     setText("b04-count-all", surveys.length);
     setText("b04-count-open", openCount);
     setText("b04-count-draft", draftCount);
@@ -551,6 +634,18 @@ window.MachirikuSurveyPages = (function () {
       });
       storeSelect.value = storeNames.includes(prevVal) ? prevVal : "ALL";
       b04FilterStore = storeSelect.value;
+    }
+
+    const sortSelect = document.getElementById("b04-sort-select");
+    if (sortSelect) {
+      sortSelect.value = b04SortBy;
+      if (sortSelect.dataset.bound !== "true") {
+        sortSelect.dataset.bound = "true";
+        sortSelect.addEventListener("change", () => {
+          b04SortBy = sortSelect.value || "status_priority";
+          renderB04List();
+        });
+      }
     }
 
     const tabs = document.getElementById("b04-status-tabs");
@@ -588,15 +683,55 @@ window.MachirikuSurveyPages = (function () {
     }
 
     const kwInput = document.getElementById("b04-keyword-filter");
+    const kwClear = document.getElementById("b04-keyword-clear");
+    const syncClearBtn = () => {
+      if (kwClear) kwClear.hidden = !b04FilterKeyword;
+    };
     if (kwInput) {
       if (kwInput.value !== b04FilterKeyword) kwInput.value = b04FilterKeyword;
+      syncClearBtn();
       if (kwInput.dataset.bound !== "true") {
         kwInput.dataset.bound = "true";
         kwInput.addEventListener("input", () => {
           b04FilterKeyword = kwInput.value;
+          syncClearBtn();
           renderB04List();
         });
       }
+    }
+    if (kwClear && kwClear.dataset.bound !== "true") {
+      kwClear.dataset.bound = "true";
+      kwClear.addEventListener("click", () => {
+        b04FilterKeyword = "";
+        if (kwInput) {
+          kwInput.value = "";
+          kwInput.focus();
+        }
+        syncClearBtn();
+        renderB04List();
+      });
+    }
+
+    const resetBtn = document.getElementById("b04-reset-filters-btn");
+    if (resetBtn && resetBtn.dataset.bound !== "true") {
+      resetBtn.dataset.bound = "true";
+      resetBtn.addEventListener("click", () => {
+        b04FilterStatus = "ALL";
+        b04FilterStore = "ALL";
+        b04FilterKeyword = "";
+        if (kwInput) kwInput.value = "";
+        syncClearBtn();
+        if (storeSelect) storeSelect.value = "ALL";
+        if (tabs) {
+          syncTabSelection(
+            tabs,
+            "[data-b04-status]",
+            (btn) => btn.getAttribute("data-b04-status") === "ALL",
+            panelEl
+          );
+        }
+        renderB04List();
+      });
     }
 
     const listEl = document.getElementById("b04-survey-list");
@@ -604,26 +739,55 @@ window.MachirikuSurveyPages = (function () {
       listEl.dataset.bound = "true";
       listEl.addEventListener("click", (e) => {
         const closeBtn = e.target.closest("[data-b04-close]");
-        if (!closeBtn) return;
-        const targetId = closeBtn.getAttribute("data-b04-close");
-        const target = SurveyRepository.getSurveyById(targetId);
-        if (!target) return;
-        openConfirmDialog({
-          id: "b04-close-survey-dialog",
-          title: "アンケートの回答受付を終了しますか？",
-          subtitle: `${target.storeName} / ${target.title}`,
-          desc: "受付終了（CLOSED）にすると、店頭のQRコードから新しい回答を受け付けなくなります。集計結果は引き続き閲覧できます。",
-          confirmLabel: "受付を終了する",
-          confirmClass: "btn-secondary btn-danger-outline",
-          onConfirm: () => {
-            const res = SurveyRepository.closeSurvey(target.id);
-            if (res?.success) {
-              showToast("アンケートの受付を終了しました");
-            } else {
-              showToast(res?.message || "受付終了に失敗しました");
+        if (closeBtn) {
+          const targetId = closeBtn.getAttribute("data-b04-close");
+          const target = SurveyRepository.getSurveyById(targetId);
+          if (!target) return;
+          openConfirmDialog({
+            id: "b04-close-survey-dialog",
+            dialogClass: "b04-confirm-dialog",
+            title: "アンケートの回答受付を終了しますか？",
+            subtitle: `${target.storeName} ／ ${target.title}`,
+            desc: "受付を終了すると、店頭のQRコードから新しい回答を受け付けなくなります。これまでに集まった集計結果は引き続き確認できます。",
+            cancelClass: "b04-btn b04-btn-secondary b04-btn-sm",
+            confirmLabel: "受付を終了する",
+            confirmClass: "b04-btn b04-btn-ghost-danger b04-btn-sm",
+            onConfirm: () => {
+              const res = SurveyRepository.closeSurvey(target.id);
+              if (res?.success) {
+                showToast("アンケートの受付を終了しました");
+              } else {
+                showToast(res?.message || "受付終了に失敗しました");
+              }
             }
-          }
-        });
+          });
+          return;
+        }
+
+        const deleteBtn = e.target.closest("[data-b04-delete]");
+        if (deleteBtn) {
+          const targetId = deleteBtn.getAttribute("data-b04-delete");
+          const target = SurveyRepository.getSurveyById(targetId);
+          if (!target || target.surveyStatus !== "DRAFT") return;
+          openConfirmDialog({
+            id: "b04-delete-survey-dialog",
+            dialogClass: "b04-confirm-dialog",
+            title: "下書きアンケートを削除しますか？",
+            subtitle: `${target.storeName} ／ ${target.title}`,
+            desc: "削除した下書きアンケートは元に戻せません。設定した設問内容もすべて削除されます。",
+            cancelClass: "b04-btn b04-btn-secondary b04-btn-sm",
+            confirmLabel: "削除する",
+            confirmClass: "b04-btn b04-btn-ghost-danger b04-btn-sm",
+            onConfirm: () => {
+              const res = SurveyRepository.deleteSurvey(target.id);
+              if (res?.success) {
+                showToast("下書きアンケートを削除しました");
+              } else {
+                showToast(res?.message || "下書きの削除に失敗しました");
+              }
+            }
+          });
+        }
       });
     }
 

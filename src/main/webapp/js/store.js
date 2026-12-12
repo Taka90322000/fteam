@@ -1688,6 +1688,25 @@ window.MachirikuStore = (function() {
     return { success: true, survey: srv };
   }
 
+  // 下書きアンケート削除 (B04 / DRAFT 限定)
+  function deleteSurvey(surveyId) {
+    const srv = getSurveyById(surveyId);
+    if (!srv) return { success: false, message: "対象のアンケートが見つかりません。" };
+    if ((srv.surveyKind || "POST_VISIT") === "TEMPLATE") {
+      return { success: false, code: "INVALID_KIND", message: "テンプレートは削除できません。" };
+    }
+    if (srv.surveyStatus !== "DRAFT") {
+      return { success: false, code: "INVALID_STATUS", message: "下書き状態のアンケートのみ削除できます。" };
+    }
+
+    const idx = (state.surveys || []).findIndex(s => s.id === srv.id);
+    if (idx === -1) return { success: false, message: "対象のアンケートが見つかりません。" };
+    state.surveys.splice(idx, 1);
+    syncBusinessSurveyStats();
+    notify();
+    return { success: true, deletedId: srv.id };
+  }
+
   // アンケート受付終了 (B04 / B07 / OPEN -> CLOSED)
   function closeSurvey(surveyId) {
     const srv = getSurveyById(surveyId);
@@ -2407,6 +2426,7 @@ window.MachirikuStore = (function() {
     updateSurvey,
     publishSurvey,
     closeSurvey,
+    deleteSurvey,
     hasAnsweredSurvey,
     hasReceivedCoupon,
     isCouponIssuable,
