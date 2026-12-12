@@ -2412,7 +2412,9 @@ window.MACHIRIKU_DATA = (function() {
       surveyKind: "TEMPLATE",
       surveyStatus: "DRAFT",
       title: "カフェ・喫茶店向け 来店アンケート",
-      description: "ドリンク・フードの満足度や居心地について、お客様から手軽に声をいただく基本セットです。",
+      customerTitle: "ご来店アンケート",
+      templateDescription: "ドリンク・フードの満足度や居心地について、お客様から手軽に声をいただく基本セットです。",
+      description: "本日はご来店ありがとうございます。より良いお店づくりのため、1分ほどアンケートにご協力ください。",
       questions: [
         {
           id: "tpl-q-101-2",
@@ -2472,7 +2474,9 @@ window.MACHIRIKU_DATA = (function() {
       surveyKind: "TEMPLATE",
       surveyStatus: "DRAFT",
       title: "レストラン・飲食店向け 来店アンケート",
-      description: "お料理の提供スピード・ボリューム・再来店意向を把握する標準テンプレートです。",
+      customerTitle: "お食事のご感想アンケート",
+      templateDescription: "お料理の提供スピード・ボリューム・再来店意向を把握する標準テンプレートです。",
+      description: "本日はお食事にお越しいただきありがとうございます。今後のメニューや接客の改善に活かしてまいります。",
       questions: [
         {
           id: "tpl-q-102-2",
@@ -2530,7 +2534,9 @@ window.MACHIRIKU_DATA = (function() {
       surveyKind: "TEMPLATE",
       surveyStatus: "DRAFT",
       title: "雑貨・小売店向け 来店アンケート",
-      description: "品揃え・店内の見やすさ・立ち寄りやすさを確認するテンプレートです。",
+      customerTitle: "お買い物アンケート",
+      templateDescription: "品揃え・店内の見やすさ・立ち寄りやすさを確認するテンプレートです。",
+      description: "本日はご来店ありがとうございます。商品選びや店内の雰囲気についてぜひご意見をお聞かせください。",
       questions: [
         {
           id: "tpl-q-203-2",
@@ -2575,7 +2581,9 @@ window.MACHIRIKU_DATA = (function() {
       surveyKind: "TEMPLATE",
       surveyStatus: "DRAFT",
       title: "美容・生活サービス向け 来店アンケート",
-      description: "カウンセリングの丁寧さ・仕上がり・予約のしやすさを確認するテンプレートです。",
+      customerTitle: "ご利用アンケート",
+      templateDescription: "カウンセリングの丁寧さ・仕上がり・予約のしやすさを確認するテンプレートです。",
+      description: "本日はご来店ありがとうございます。施術やサービスの品質向上のため、率直なご感想をお聞かせください。",
       questions: [
         {
           id: "tpl-q-301-2",
@@ -2619,7 +2627,9 @@ window.MACHIRIKU_DATA = (function() {
       surveyKind: "TEMPLATE",
       surveyStatus: "DRAFT",
       title: "教室・コワーキング向け 来店アンケート",
-      description: "利用環境の快適さや設備ニーズを把握するためのテンプレートです。",
+      customerTitle: "施設利用アンケート",
+      templateDescription: "利用環境の快適さや設備ニーズを把握するためのテンプレートです。",
+      description: "本日はご利用ありがとうございます。より快適な空間づくりのため、簡単なアンケートにご協力ください。",
       questions: [
         {
           id: "tpl-q-401-2",

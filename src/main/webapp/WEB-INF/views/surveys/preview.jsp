@@ -3,7 +3,7 @@
   <jsp:param name="title" value="アンケート公開前確認・プレビュー | マチリク" />
   <jsp:param name="description" value="住民がスマートフォンで回答する実画面プレビューを確認し、アンケートを公開してQRコードを発行します。" />
   <jsp:param name="pageScreenId" value="s24" />
-  <jsp:param name="assetVersion" value="20261212_survey_v2" />
+  <jsp:param name="assetVersion" value="20261212_survey_v7" />
 </jsp:include>
 
     <section id="s24-section" class="screen-view s24-view" data-screen="S24">
@@ -85,5 +85,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s24" />
-  <jsp:param name="assetVersion" value="20261212_survey_v2" />
+  <jsp:param name="assetVersion" value="20261212_survey_v7" />
 </jsp:include>

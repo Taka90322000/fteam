@@ -1955,6 +1955,32 @@ window.MachirikuStore = (function() {
   }
 
   // クーポン作成 (S29)
+  function syncCouponsFromStorage() {
+    try {
+      if (!window.localStorage) {
+        return { changed: false, coupons: state.coupons || [], addedIds: [] };
+      }
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        return { changed: false, coupons: state.coupons || [], addedIds: [] };
+      }
+      const saved = JSON.parse(raw);
+      if (!saved || saved.datasetVersion !== data.DATASET_VERSION || !Array.isArray(saved.coupons)) {
+        return { changed: false, coupons: state.coupons || [], addedIds: [] };
+      }
+      const nextCoupons = saved.coupons.filter(c => c && typeof c.id === "string");
+      const prevIds = new Set((state.coupons || []).map(c => c.id));
+      const addedIds = nextCoupons.filter(c => !prevIds.has(c.id)).map(c => c.id);
+      const changed = JSON.stringify(state.coupons || []) !== JSON.stringify(nextCoupons);
+      if (changed) {
+        state.coupons = nextCoupons;
+      }
+      return { changed, coupons: state.coupons, addedIds };
+    } catch (_) {
+      return { changed: false, coupons: state.coupons || [], addedIds: [] };
+    }
+  }
+
   function createCoupon(couponData) {
     const newCoupon = {
       id: "cpn-" + Date.now(),
@@ -2385,6 +2411,8 @@ window.MachirikuStore = (function() {
     hasReceivedCoupon,
     isCouponIssuable,
     submitSurveyResponse,
+    syncCouponsFromStorage,
+    getStorageKey: () => STORAGE_KEY,
     createCoupon,
     redeemCoupon,
     applyPrAdvertisement,

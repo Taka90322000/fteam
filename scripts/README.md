@@ -22,3 +22,13 @@ JavaのBean・DAOなど、ページのURLを判定できないファイルの場
 ```powershell
 .\scripts\deploy.ps1 -ActiveFile C:\fteam\machiriku\src\main\webapp\index.jsp
 ```
+
+## 保存時の自動デプロイ監視（一時トンネル反映）
+
+`cloudflared` 等の一時トンネルを `http://localhost:8080` に向けたまま、ファイル保存のたびに自動でビルド＆反映したい場合は、`scripts/watch-deploy.ps1` を起動しておきます（VS Code のタスク「マチリク: 自動デプロイ監視（トンネル反映）」からも起動できます）。
+
+```powershell
+.\scripts\watch-deploy.ps1
+```
+
+`src/main/webapp`・`src/main/java`・`pom.xml` の変更を検知すると自動で `deploy.ps1 -NoBrowser` を実行し、ローカル Tomcat と一時トンネルへ最新ビルドを反映します。

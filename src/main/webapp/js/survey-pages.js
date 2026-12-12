@@ -49,6 +49,12 @@ window.MachirikuSurveyPages = (function () {
     getCoupons() {
       return this.getStore()?.getState?.()?.coupons || [];
     },
+    syncCoupons() {
+      return this.getStore()?.syncCouponsFromStorage?.() || { changed: false, coupons: this.getCoupons(), addedIds: [] };
+    },
+    getStorageKey() {
+      return this.getStore()?.getStorageKey?.() || "";
+    },
     getCouponById(id) {
       return id ? (this.getStore()?.getCouponById?.(id) || null) : null;
     },
@@ -342,7 +348,7 @@ window.MachirikuSurveyPages = (function () {
     });
   }
 
-  function openConfirmDialog({ id = "survey-confirm-dialog", title, subtitle = "", desc, confirmLabel = "確定する", confirmClass = "btn-primary", onConfirm }) {
+  function openConfirmDialog({ id = "survey-confirm-dialog", title, subtitle = "", detailHtml = "", desc, confirmLabel = "確定する", confirmClass = "btn-primary", onConfirm }) {
     const prev = document.getElementById(id);
     if (prev) prev.remove();
 
@@ -355,6 +361,7 @@ window.MachirikuSurveyPages = (function () {
       <form method="dialog" class="o01-dialog-panel">
         <h2 id="${escapeHtml(id)}-title" class="o01-dialog-title">${escapeHtml(title)}</h2>
         ${subtitle ? `<p class="o01-dialog-prop">${escapeHtml(subtitle)}</p>` : ""}
+        ${detailHtml || ""}
         <p class="o01-dialog-desc">${escapeHtml(desc)}</p>
         <div class="o01-dialog-actions">
           <button type="submit" value="cancel" class="btn-secondary o01-dialog-cancel" autofocus>キャンセル</button>
@@ -654,6 +661,7 @@ window.MachirikuSurveyPages = (function () {
     const notFoundEl = document.getElementById("b05-not-found");
     const lockedEl = document.getElementById("b05-locked-card");
     const editorEl = document.getElementById("b05-editor-layout");
+    const stickyFooter = document.getElementById("b05-sticky-footer");
     const editBanner = document.getElementById("b05-edit-banner");
 
     let targetSurvey = null;
@@ -663,12 +671,14 @@ window.MachirikuSurveyPages = (function () {
         notFoundEl.hidden = false;
         lockedEl.hidden = true;
         editorEl.hidden = true;
+        if (stickyFooter) stickyFooter.hidden = true;
         return true;
       }
       if (targetSurvey.surveyStatus !== "DRAFT") {
         notFoundEl.hidden = true;
         lockedEl.hidden = false;
         editorEl.hidden = true;
+        if (stickyFooter) stickyFooter.hidden = true;
         setText("b05-locked-title", `このアンケートは「${statusBadgeMeta(targetSurvey.surveyStatus).label}」のため編集できません`);
         const qrLink = document.getElementById("b05-locked-qr-link");
         const resLink = document.getElementById("b05-locked-result-link");
@@ -686,10 +696,13 @@ window.MachirikuSurveyPages = (function () {
     notFoundEl.hidden = true;
     lockedEl.hidden = true;
     editorEl.hidden = false;
+    if (stickyFooter) stickyFooter.hidden = false;
 
     const formEl = document.getElementById("b05-survey-form");
     const storeSelect = document.getElementById("b05-store-select");
     const tplSelect = document.getElementById("b05-template-select");
+    const applyTplBtn = document.getElementById("b05-apply-template-btn");
+    const tplNote = document.getElementById("b05-template-note");
     const couponSelect = document.getElementById("b05-coupon-select");
     const titleInput = document.getElementById("b05-title");
     const descInput = document.getElementById("b05-description");
@@ -736,24 +749,48 @@ window.MachirikuSurveyPages = (function () {
     templates.forEach((tpl) => {
       const opt = document.createElement("option");
       opt.value = tpl.id;
-      opt.textContent = `【${tpl.industryLabel}】${tpl.title}`;
+      opt.textContent = `【${tpl.industryLabel}】${tpl.customerTitle || tpl.title}`;
       tplSelect.appendChild(opt);
     });
     if (prevTplVal) tplSelect.value = prevTplVal;
 
-    const coupons = SurveyRepository.getCoupons();
+    const syncTemplatePreview = () => {
+      const curId = tplSelect.value;
+      const tpl = SurveyRepository.getTemplates().find(t => t.id === curId) || null;
+      if (applyTplBtn) applyTplBtn.disabled = !tpl;
+      if (tplNote) {
+        if (tpl && (tpl.templateDescription || tpl.description)) {
+          tplNote.textContent = tpl.templateDescription || tpl.description;
+          tplNote.hidden = false;
+        } else {
+          tplNote.textContent = "";
+          tplNote.hidden = true;
+        }
+      }
+    };
+
+    const rebuildCouponOptions = (couponsList, preferredValue) => {
+      couponSelect.replaceChildren();
+      const noCouponOpt = document.createElement("option");
+      noCouponOpt.value = "";
+      noCouponOpt.textContent = "お礼クーポンを設定しない";
+      couponSelect.appendChild(noCouponOpt);
+      (couponsList || []).forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = `${c.title}（${c.discountValue}）`;
+        couponSelect.appendChild(opt);
+      });
+      if (preferredValue && (couponsList || []).some(c => c.id === preferredValue)) {
+        couponSelect.value = preferredValue;
+      } else {
+        couponSelect.value = "";
+      }
+    };
+
     const prevCouponVal = couponSelect.value;
-    couponSelect.replaceChildren();
-    const noCouponOpt = document.createElement("option");
-    noCouponOpt.value = "";
-    noCouponOpt.textContent = "お礼クーポンを設定しない";
-    couponSelect.appendChild(noCouponOpt);
-    coupons.forEach((c) => {
-      const opt = document.createElement("option");
-      opt.value = c.id;
-      opt.textContent = `${c.title}（${c.discountValue}）`;
-      couponSelect.appendChild(opt);
-    });
+    const syncedInitial = SurveyRepository.syncCoupons();
+    rebuildCouponOptions(syncedInitial.coupons, prevCouponVal);
 
     const loadKey = requestedId || `new:${params.tenancyId || ""}:${params.propId || ""}:${params.templateId || ""}`;
     if (b05LoadedKey !== loadKey) {
@@ -804,8 +841,8 @@ window.MachirikuSurveyPages = (function () {
         if (initialTpl) {
           tplSelect.value = initialTpl.id;
           srcTplInput.value = initialTpl.id;
-          titleInput.value = initialTpl.title;
-          descInput.value = initialTpl.description;
+          titleInput.value = initialTpl.customerTitle || initialTpl.title;
+          descInput.value = initialTpl.description || "";
           b05Questions = initialTpl.questions.map(q => ({
             id: `q-${Date.now()}-${q.questionNo}`,
             questionText: q.questionText,
@@ -814,6 +851,7 @@ window.MachirikuSurveyPages = (function () {
             options: (q.options || []).map((o, i) => ({ id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`, optionText: o.optionText }))
           }));
         } else {
+          tplSelect.value = "";
           titleInput.value = "";
           descInput.value = "";
           couponSelect.value = "";
@@ -835,6 +873,15 @@ window.MachirikuSurveyPages = (function () {
       }
     };
 
+    const updateDescCounter = () => {
+      const len = descInput.value.length;
+      const counterEl = document.getElementById("b05-desc-counter");
+      if (counterEl) {
+        counterEl.textContent = `${len} / 500`;
+        counterEl.classList.toggle("is-over", len > 500);
+      }
+    };
+
     const updateSummary = () => {
       const dl = document.getElementById("b05-summary-dl");
       if (!dl) return;
@@ -847,10 +894,26 @@ window.MachirikuSurveyPages = (function () {
       const coupon = SurveyRepository.getCouponById(couponSelect.value);
 
       dl.innerHTML = `
-        <div><dt>対象店舗</dt><dd>${escapeHtml(storeText)}</dd></div>
-        <div><dt>設問数</dt><dd>合計 ${totalQ} 問（Q1満足度 ＋ 独自 ${b05Questions.length} 問）</dd></div>
-        <div><dt>内訳</dt><dd>選択式 ${singleCount} 問 / 自由記述 ${textCount} 問（必須 ${reqCount} 問）</dd></div>
-        <div><dt>お礼クーポン</dt><dd>${coupon ? escapeHtml(`${coupon.title}（${coupon.discountValue}）`) : "なし"}</dd></div>
+        <div class="b05-summary-item">
+          <dt>対象店舗</dt>
+          <dd>${escapeHtml(storeText)}</dd>
+        </div>
+        <div class="b05-summary-item">
+          <dt>合計設問数</dt>
+          <dd>${totalQ} 問<span class="b05-summary-sub">Q1固定 ＋ 独自 ${b05Questions.length} 問</span></dd>
+        </div>
+        <div class="b05-summary-item">
+          <dt>内訳</dt>
+          <dd>5段階評価 1 / 選択式 ${singleCount} / 自由記述 ${textCount}</dd>
+        </div>
+        <div class="b05-summary-item">
+          <dt>必須設問</dt>
+          <dd>${reqCount} 問<span class="b05-summary-sub">Q1を含む</span></dd>
+        </div>
+        <div class="b05-summary-item">
+          <dt>お礼クーポン</dt>
+          <dd>${coupon ? `${escapeHtml(coupon.discountValue)}<span class="b05-summary-sub">${escapeHtml(coupon.title)}</span>` : "なし"}</dd>
+        </div>
       `;
     };
 
@@ -869,84 +932,99 @@ window.MachirikuSurveyPages = (function () {
         const canRemoveOpt = !isText && q.options.length > 2;
 
         return `
-          <div class="b05-question-card" data-q-index="${qIdx}">
-            <div class="b05-q-head">
-              <div class="b05-q-title-group">
-                <span class="badge-status status-reviewing">Q${qNo}</span>
-                <span class="qual-badge">${isText ? "自由記述（任意固定）" : "単一選択式"}</span>
+          <article class="b05-q-card" data-q-index="${qIdx}">
+            <div class="b05-q-card-head">
+              <div class="b05-q-badge-group">
+                <span class="b05-q-num-badge">Q${qNo}</span>
               </div>
-              <div class="b05-q-actions">
-                <button type="button" class="btn-secondary btn-xs" data-q-move="-1" ${canMoveUp ? "" : "disabled"} aria-label="Q${qNo}を上に移動">↑</button>
-                <button type="button" class="btn-secondary btn-xs" data-q-move="1" ${canMoveDown ? "" : "disabled"} aria-label="Q${qNo}を下に移動">↓</button>
-                <button type="button" class="btn-secondary btn-xs btn-danger-outline" data-q-remove="${qIdx}">削除</button>
+              <div class="b05-q-icon-actions">
+                <button type="button" class="b05-icon-btn" data-q-move="-1" ${canMoveUp ? "" : "disabled"} aria-label="Q${qNo}を上へ移動" title="上へ移動">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
+                </button>
+                <button type="button" class="b05-icon-btn" data-q-move="1" ${canMoveDown ? "" : "disabled"} aria-label="Q${qNo}を下へ移動" title="下へ移動">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <button type="button" class="b05-icon-btn is-danger" data-q-remove="${qIdx}" aria-label="Q${qNo}を削除" title="設問を削除">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                </button>
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="b05-q-text-${qIdx}">質問文 <span class="req-mark">*必須（最大300文字）</span></label>
-              <input id="b05-q-text-${qIdx}" type="text" class="form-control" maxlength="300" required aria-invalid="false" data-q-text="${qIdx}" data-error="b05-q-text-error-${qIdx}" value="${escapeHtml(q.questionText)}" placeholder="例: 本日ご注文いただいたメニューをお選びください">
+            <div class="b05-field">
+              <label class="b05-field-label" for="b05-q-text-${qIdx}">質問文 <span class="b05-badge-req">必須</span></label>
+              <input id="b05-q-text-${qIdx}" type="text" class="b05-input" maxlength="300" required aria-invalid="false" data-q-text="${qIdx}" data-error="b05-q-text-error-${qIdx}" value="${escapeHtml(q.questionText)}" placeholder="例: 本日ご注文いただいたメニューをお選びください">
               <div id="b05-q-text-error-${qIdx}" class="form-error-msg">Q${qNo}の質問文を1〜300文字で入力してください。</div>
             </div>
 
-            <div class="b05-q-controls-row">
-              <div class="b05-kind-group" role="group" aria-label="Q${qNo}の回答形式">
-                <label class="b05-kind-pill">
-                  <input type="radio" name="b05-q-kind-${qIdx}" value="SINGLE" data-q-kind="${qIdx}" ${!isText ? "checked" : ""}>
-                  <span>単一選択式（2〜8択）</span>
-                </label>
-                <label class="b05-kind-pill">
-                  <input type="radio" name="b05-q-kind-${qIdx}" value="TEXT" data-q-kind="${qIdx}" ${isText ? "checked" : ""}>
-                  <span>自由記述（任意）</span>
-                </label>
+            <div class="b05-q-controls-bar">
+              <div class="b05-segmented" role="group" aria-label="Q${qNo}の回答形式">
+                <button type="button" class="b05-seg-btn ${!isText ? "is-active" : ""}" aria-pressed="${!isText ? "true" : "false"}" data-q-kind="SINGLE" data-q-idx="${qIdx}">単一選択式</button>
+                <button type="button" class="b05-seg-btn ${isText ? "is-active" : ""}" aria-pressed="${isText ? "true" : "false"}" data-q-kind="TEXT" data-q-idx="${qIdx}">自由記述</button>
               </div>
 
-              <label class="b05-required-toggle ${isText ? "is-locked" : ""}">
-                <input type="checkbox" data-q-required="${qIdx}" ${(!isText && q.isRequired) ? "checked" : ""} ${isText ? "disabled" : ""}>
-                <span>${isText ? "任意回答固定（自由記述は必須不可）" : "回答を必須にする"}</span>
-              </label>
+              ${isText ? `
+                <span class="b05-text-fixed-note">自由記述は常に任意回答になります</span>
+              ` : `
+                <label class="b05-toggle-wrap">
+                  <input type="checkbox" role="switch" class="b05-toggle-input" data-q-required="${qIdx}" ${q.isRequired ? "checked" : ""}>
+                  <span class="b05-toggle-track" aria-hidden="true"></span>
+                  <span>回答を必須にする</span>
+                </label>
+              `}
             </div>
 
-            ${isText ? `
-              <p class="form-hint-text">自由記述欄はお客様が任意で入力します（最大1000文字）。選択式と併用し、最後の設問に配置するのが効果的です。</p>
-            ` : `
-              <div class="b05-options-box">
+            ${isText ? "" : `
+              <div class="b05-options-surface">
                 <div class="b05-options-head">
-                  <span>選択肢（2〜8個・各最大200文字・重複不可）</span>
-                  <span>${q.options.length} / 8 個</span>
+                  <span>選択肢（2〜8個・重複不可）</span>
+                  <span>${q.options.length} / 8</span>
                 </div>
                 <div class="b05-options-list">
                   ${q.options.map((opt, oIdx) => `
                     <div class="b05-option-row">
-                      <span class="b05-option-index">${oIdx + 1}.</span>
-                      <input id="b05-opt-${qIdx}-${oIdx}" type="text" class="form-control" maxlength="200" required aria-invalid="false" data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
-                      <button type="button" class="btn-secondary btn-xs" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除">削除</button>
+                      <span class="b05-option-num">${oIdx + 1}.</span>
+                      <input id="b05-opt-${qIdx}-${oIdx}" type="text" class="b05-input" maxlength="200" required aria-invalid="false" data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
+                      <button type="button" class="b05-icon-btn is-danger" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除" title="削除">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                      </button>
                     </div>
                   `).join("")}
                 </div>
                 <div id="b05-q-opts-error-${qIdx}" class="form-error-msg"></div>
-                <div class="b05-add-opt-row">
-                  <button type="button" class="btn-secondary btn-xs" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
-                  <span class="form-hint-text">${canAddOpt ? "最大8個まで追加できます" : "選択肢の上限（8個）に達しています"}</span>
+                <div class="b05-option-foot">
+                  <button type="button" class="b05-btn-inline-add" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
+                  <span class="b05-field-hint">${canAddOpt ? "" : "上限（8個）に達しています"}</span>
                 </div>
               </div>
             `}
-          </div>
+          </article>
         `;
       }).join("");
 
       if (addBtn) addBtn.disabled = b05Questions.length >= 9;
       if (limitNote) {
         limitNote.textContent = b05Questions.length >= 9
-          ? "独自設問の上限（9問：Q2〜Q10）に達しています"
-          : `現在 ${b05Questions.length} / 9 問（Q2〜Q10まで追加可能）`;
+          ? "現在 9 / 9 問（上限）"
+          : `現在 ${b05Questions.length} / 9 問`;
       }
       updateSummary();
+    };
+
+    const syncFieldDescribedBy = (fieldEl, errorElId, attach) => {
+      if (!fieldEl || !errorElId) return;
+      const ids = (fieldEl.getAttribute("aria-describedby") || "")
+        .split(/\s+/)
+        .filter((id) => id && id !== errorElId);
+      if (attach) ids.push(errorElId);
+      if (ids.length) fieldEl.setAttribute("aria-describedby", ids.join(" "));
+      else fieldEl.removeAttribute("aria-describedby");
     };
 
     const setFieldError = (fieldEl, errorElId, message) => {
       if (fieldEl) {
         fieldEl.setAttribute("aria-invalid", "true");
         fieldEl.classList.add("user-invalid-fallback");
+        syncFieldDescribedBy(fieldEl, errorElId, true);
       }
       if (errorElId) {
         const errEl = document.getElementById(errorElId);
@@ -958,11 +1036,12 @@ window.MachirikuSurveyPages = (function () {
     };
 
     const clearFieldError = (fieldEl, errorElId) => {
+      const targetErrId = errorElId || fieldEl?.getAttribute?.("data-error");
       if (fieldEl) {
         fieldEl.setAttribute("aria-invalid", "false");
         fieldEl.classList.remove("user-invalid-fallback");
+        syncFieldDescribedBy(fieldEl, targetErrId, false);
       }
-      const targetErrId = errorElId || fieldEl?.getAttribute?.("data-error");
       if (targetErrId) {
         const errEl = document.getElementById(targetErrId);
         if (errEl) errEl.style.display = "";
@@ -975,6 +1054,8 @@ window.MachirikuSurveyPages = (function () {
       });
       formEl.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
         el.setAttribute("aria-invalid", "false");
+        const errId = el.getAttribute("data-error");
+        if (errId) syncFieldDescribedBy(el, errId, false);
       });
       formEl.querySelectorAll(".form-error-msg").forEach((el) => {
         el.style.display = "";
@@ -1133,7 +1214,10 @@ window.MachirikuSurveyPages = (function () {
         updateTitleCounter();
         clearFieldError(titleInput, "b05-title-error");
       });
-      descInput.addEventListener("input", () => clearFieldError(descInput, "b05-desc-error"));
+      descInput.addEventListener("input", () => {
+        updateDescCounter();
+        clearFieldError(descInput, "b05-desc-error");
+      });
       endsInput.addEventListener("input", () => clearFieldError(endsInput, "b05-ends-error"));
       endsInput.addEventListener("change", () => clearFieldError(endsInput, "b05-ends-error"));
       storeSelect.addEventListener("change", () => {
@@ -1141,6 +1225,7 @@ window.MachirikuSurveyPages = (function () {
         updateSummary();
       });
       couponSelect.addEventListener("change", updateSummary);
+      tplSelect.addEventListener("change", syncTemplatePreview);
 
       const qContainer = document.getElementById("b05-questions-container");
       qContainer.addEventListener("input", (e) => {
@@ -1169,12 +1254,23 @@ window.MachirikuSurveyPages = (function () {
       });
 
       qContainer.addEventListener("change", (e) => {
-        const kindRadio = e.target.closest("[data-q-kind]");
-        if (kindRadio) {
-          const qIdx = Number(kindRadio.getAttribute("data-q-kind"));
-          const nextKind = kindRadio.value === "TEXT" ? "TEXT" : "SINGLE";
+        const reqChk = e.target.closest("[data-q-required]");
+        if (reqChk) {
+          const qIdx = Number(reqChk.getAttribute("data-q-required"));
+          if (b05Questions[qIdx] && b05Questions[qIdx].answerKind === "SINGLE") {
+            b05Questions[qIdx].isRequired = reqChk.checked;
+            updateSummary();
+          }
+        }
+      });
+
+      qContainer.addEventListener("click", (e) => {
+        const segBtn = e.target.closest("[data-q-kind]");
+        if (segBtn) {
+          const qIdx = Number(segBtn.getAttribute("data-q-idx"));
+          const nextKind = segBtn.getAttribute("data-q-kind") === "TEXT" ? "TEXT" : "SINGLE";
           const q = b05Questions[qIdx];
-          if (!q) return;
+          if (!q || q.answerKind === nextKind) return;
           q.answerKind = nextKind;
           if (nextKind === "TEXT") {
             q.isRequired = false;
@@ -1187,17 +1283,6 @@ window.MachirikuSurveyPages = (function () {
           renderQuestions();
           return;
         }
-        const reqChk = e.target.closest("[data-q-required]");
-        if (reqChk) {
-          const qIdx = Number(reqChk.getAttribute("data-q-required"));
-          if (b05Questions[qIdx] && b05Questions[qIdx].answerKind === "SINGLE") {
-            b05Questions[qIdx].isRequired = reqChk.checked;
-            updateSummary();
-          }
-        }
-      });
-
-      qContainer.addEventListener("click", (e) => {
         const moveBtn = e.target.closest("[data-q-move]");
         if (moveBtn) {
           const card = moveBtn.closest("[data-q-index]");
@@ -1214,8 +1299,48 @@ window.MachirikuSurveyPages = (function () {
         const rmQBtn = e.target.closest("[data-q-remove]");
         if (rmQBtn) {
           const idx = Number(rmQBtn.getAttribute("data-q-remove"));
-          b05Questions.splice(idx, 1);
-          renderQuestions();
+          const q = b05Questions[idx];
+          if (!q) return;
+          const qNo = idx + 2;
+          const isText = q.answerKind === "TEXT";
+          const qText = (q.questionText || "").trim();
+          const hasContent = Boolean(qText || (q.options || []).some(o => (o.optionText || "").trim()));
+          const doDelete = () => {
+            b05Questions.splice(idx, 1);
+            renderQuestions();
+            showToast(`Q${qNo} を削除しました`);
+          };
+          if (hasContent || isText) {
+            const typeLabel = isText
+              ? "自由記述（任意）"
+              : (q.isRequired ? "単一選択式（必須）" : "単一選択式（任意）");
+            const bodyPreviewHtml = isText
+              ? '<div class="b05-delete-preview-text">自由記述欄（任意回答・最大1,000文字）</div>'
+              : `<ol class="b05-delete-preview-list">${(q.options || []).map((o, oIdx) => `<li><span class="b05-delete-opt-num">${oIdx + 1}.</span><span>${escapeHtml((o.optionText || "").trim() || "（未入力）")}</span></li>`).join("")}</ol>`;
+            const detailHtml = `
+              <div class="b05-delete-preview">
+                <div class="b05-delete-preview-meta">
+                  <span class="b05-q-num-badge">Q${qNo}</span>
+                  <span class="b05-delete-preview-type">${escapeHtml(typeLabel)}</span>
+                </div>
+                <p class="b05-delete-preview-q">${escapeHtml(qText || "（質問文未入力）")}</p>
+                ${bodyPreviewHtml}
+              </div>
+            `;
+            openConfirmDialog({
+              id: "b05-delete-question-dialog",
+              title: `Q${qNo} を削除しますか？`,
+              detailHtml,
+              desc: isText
+                ? "この自由記述設問を削除します。よろしいですか？"
+                : "この設問の質問文と選択肢が削除されます。よろしいですか？",
+              confirmLabel: "削除する",
+              confirmClass: "btn-secondary btn-danger-outline",
+              onConfirm: doDelete
+            });
+          } else {
+            doDelete();
+          }
           return;
         }
         const addOptBtn = e.target.closest("[data-opt-add]");
@@ -1225,6 +1350,7 @@ window.MachirikuSurveyPages = (function () {
           if (q && q.options.length < 8) {
             q.options.push({ id: `opt-${Date.now()}-${q.options.length + 1}`, optionText: "" });
             renderQuestions();
+            document.getElementById(`b05-opt-${qIdx}-${q.options.length - 1}`)?.focus();
           }
           return;
         }
@@ -1243,9 +1369,10 @@ window.MachirikuSurveyPages = (function () {
         if (b05Questions.length >= 9) return;
         b05Questions.push(makeEmptyQuestion("SINGLE"));
         renderQuestions();
+        document.getElementById(`b05-q-text-${b05Questions.length - 1}`)?.focus();
       });
 
-      document.getElementById("b05-apply-template-btn")?.addEventListener("click", () => {
+      applyTplBtn?.addEventListener("click", () => {
         const tplId = tplSelect.value;
         if (!tplId) {
           showToast("先にテンプレートを選択してください");
@@ -1257,8 +1384,8 @@ window.MachirikuSurveyPages = (function () {
 
         const applyNow = () => {
           srcTplInput.value = tpl.id;
-          if (!titleInput.value.trim()) titleInput.value = tpl.title;
-          if (!descInput.value.trim()) descInput.value = tpl.description;
+          if (!titleInput.value.trim()) titleInput.value = tpl.customerTitle || tpl.title;
+          if (!descInput.value.trim()) descInput.value = tpl.description || "";
           b05Questions = tpl.questions.map(q => ({
             id: `q-${Date.now()}-${q.questionNo}`,
             questionText: q.questionText,
@@ -1269,9 +1396,13 @@ window.MachirikuSurveyPages = (function () {
               optionText: o.optionText
             }))
           }));
+          clearAllFieldErrors();
+          errorBox.hidden = true;
+          errorBox.textContent = "";
           updateTitleCounter();
+          updateDescCounter();
           renderQuestions();
-          showToast(`テンプレート「${tpl.industryLabel}」を適用しました`);
+          showToast(`「${tpl.industryLabel}」テンプレートを適用しました`);
         };
 
         const hasExistingInput =
@@ -1287,10 +1418,10 @@ window.MachirikuSurveyPages = (function () {
         if (hasExistingInput) {
           openConfirmDialog({
             id: "b05-apply-template-dialog",
-            title: "入力中の設問をテンプレートで置き換えますか？",
-            subtitle: `選択テンプレート: ${tpl.title}`,
-            desc: "現在編集中の独自設問リストは、選択した業種別テンプレートの内容に置き換わります。",
-            confirmLabel: "テンプレートを適用",
+            title: "設問をテンプレートで置き換えますか？",
+            subtitle: `選択テンプレート: 【${tpl.industryLabel}】${tpl.customerTitle || tpl.title}`,
+            desc: "現在編集中の独自設問（Q2〜）が選択した業種別テンプレートの内容に置き換わります。",
+            confirmLabel: "置き換える",
             onConfirm: applyNow
           });
         } else {
@@ -1303,9 +1434,46 @@ window.MachirikuSurveyPages = (function () {
         e.preventDefault();
         submitSurvey(true);
       });
+
+      // 別タブ（S29）で新規クーポンを作成して戻ってきたとき、クーポンのプルダウンのみ自動再読み込み
+      const reloadCouponDropdownOnly = () => {
+        const liveSelect = document.getElementById("b05-coupon-select");
+        if (!liveSelect) return;
+        const sync = SurveyRepository.syncCoupons();
+        const existingValues = Array.from(liveSelect.options || liveSelect.children || []).map(o => o.value).filter(Boolean);
+        const nextValues = (sync.coupons || []).map(c => c.id);
+        const domDiffers = existingValues.length !== nextValues.length
+          || existingValues.some((v, idx) => v !== nextValues[idx]);
+        if (!sync.changed && !domDiffers) return;
+
+        const currentSelection = liveSelect.value;
+        rebuildCouponOptions(sync.coupons, currentSelection);
+        updateSummary();
+        if (sync.addedIds && sync.addedIds.length > 0) {
+          showToast("新しいクーポンを回答お礼クーポン一覧に反映しました");
+        }
+      };
+
+      if (typeof window !== "undefined" && formEl.dataset.couponSyncBound !== "true") {
+        formEl.dataset.couponSyncBound = "true";
+        window.addEventListener("focus", reloadCouponDropdownOnly);
+        window.addEventListener("storage", (e) => {
+          const storageKey = SurveyRepository.getStorageKey();
+          if (!e.key || !storageKey || e.key === storageKey) {
+            reloadCouponDropdownOnly();
+          }
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            reloadCouponDropdownOnly();
+          }
+        });
+      }
     }
 
+    syncTemplatePreview();
     updateTitleCounter();
+    updateDescCounter();
     renderQuestions();
     return true;
   }

@@ -3,23 +3,29 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v2" />
+  <jsp:param name="assetVersion" value="20261212_survey_v7" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
-      <div class="page-header-banner" data-screen="B05">
-        <nav class="breadcrumb-trail" aria-label="現在の位置">
-          <a href="${pageContext.request.contextPath}/index.jsp#s01">ホーム</a>
-          <span aria-hidden="true">/</span>
-          <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyManage.action">来店アンケート管理</a>
-          <span aria-hidden="true">/</span>
-          <span id="b05-bc-current" aria-current="page">来店アンケート作成</span>
-        </nav>
-        <div class="page-title-row">
-          <h1 id="b05-page-title" class="page-title">来店アンケート作成・編集</h1>
-          <span class="badge-status status-reviewing">出店事業主</span>
+      <nav class="b05-breadcrumb" aria-label="現在の位置">
+        <a href="${pageContext.request.contextPath}/index.jsp#s01">ホーム</a>
+        <span aria-hidden="true">/</span>
+        <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyManage.action">来店アンケート管理</a>
+        <span aria-hidden="true">/</span>
+        <span id="b05-bc-current" aria-current="page">新規アンケート作成</span>
+      </nav>
+
+      <div class="b05-page-head">
+        <div>
+          <h1 id="b05-page-title" class="b05-page-title">来店アンケート作成</h1>
         </div>
-        <p class="page-description">必須の5段階満足度（Q1）に加え、最大9問の独自設問を作成できます。下書き（DRAFT）の間は何度でも編集でき、公開前プレビューから公開を確定します。</p>
+        <ol class="b05-stepper" aria-label="作成ステップ">
+          <li class="b05-step is-current" aria-current="step"><span class="b05-step-num">1</span>作成</li>
+          <li class="b05-step-sep" aria-hidden="true">›</li>
+          <li class="b05-step"><span class="b05-step-num">2</span>プレビュー</li>
+          <li class="b05-step-sep" aria-hidden="true">›</li>
+          <li class="b05-step"><span class="b05-step-num">3</span>公開・QR</li>
+        </ol>
       </div>
 
       <div id="b05-role-notice" class="role-switch-notice" hidden>
@@ -46,146 +52,171 @@
         </div>
       </div>
 
-      <div id="b05-editor-layout" class="o10-layout matching-two-col">
-        <div class="o10-main-col">
-          <div class="form-stepper-box matching-form-card">
-            <div class="stepper-header">
-              <div id="b05-edit-banner" class="matching-edit-banner" hidden>
-                <span id="b05-edit-banner-text">下書きアンケートを編集中です</span>
-                <a class="btn-secondary btn-xs" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action">新規作成に切り替え</a>
+      <div id="b05-editor-layout" class="b05-editor-grid">
+        <div class="b05-main-col">
+          <div id="b05-edit-banner" class="b05-edit-banner" hidden>
+            <span id="b05-edit-banner-text">下書きアンケートを編集中です</span>
+            <a class="b05-btn b05-btn-secondary b05-btn-sm" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action">新規作成に切り替え</a>
+          </div>
+
+          <div id="b05-form-error" class="b05-form-alert" role="alert" hidden></div>
+
+          <form id="b05-survey-form" action="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action" method="POST" novalidate aria-labelledby="b05-page-title">
+            <input type="hidden" id="b05-survey-id" name="surveyId" value="">
+            <input type="hidden" id="b05-source-template-id" name="sourceTemplateId" value="">
+
+            <section class="b05-card b05-section-card" aria-labelledby="b05-sec1-heading">
+              <div class="b05-section-head">
+                <h2 id="b05-sec1-heading" class="b05-section-title">
+                  <span class="b05-section-num">1</span>対象店舗と基本情報
+                </h2>
               </div>
-              <h2 id="b05-form-heading" class="prop-target-heading">アンケート基本情報と設問の作成</h2>
-              <p class="prop-target-sub">保存したアンケートはまず「下書き」として登録されます。公開前プレビュー画面で回答画面を確認してから公開できます。</p>
-            </div>
 
-            <div id="b05-form-error" class="b05-form-alert" role="alert" hidden></div>
-
-            <form id="b05-survey-form" action="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action" method="POST" novalidate aria-labelledby="b05-form-heading">
-              <input type="hidden" id="b05-survey-id" name="surveyId" value="">
-              <input type="hidden" id="b05-source-template-id" name="sourceTemplateId" value="">
-
-              <fieldset class="form-section-block form-fieldset-reset">
-                <legend class="form-block-title">1. 対象店舗と基本情報</legend>
-
-                <div class="form-group">
-                  <label for="b05-store-select">対象店舗・出店物件 <span class="req-mark">*必須</span></label>
-                  <select id="b05-store-select" name="tenancySelect" class="form-select" required aria-invalid="false" data-error="b05-store-error"></select>
+              <div class="b05-field-stack">
+                <div class="b05-field">
+                  <label class="b05-field-label" for="b05-store-select">対象店舗・出店物件 <span class="b05-badge-req">必須</span></label>
+                  <select id="b05-store-select" name="tenancySelect" class="b05-select" required aria-invalid="false" data-error="b05-store-error"></select>
                   <div id="b05-store-error" class="form-error-msg">対象の店舗・物件を選択してください。</div>
                 </div>
 
-                <div class="b05-template-box">
-                  <div class="b05-template-head">
-                    <label for="b05-template-select">業種別テンプレートから読み込む <span class="opt-mark">（任意）</span></label>
-                    <span class="form-hint-text">業種に合う標準設問セットを読み込み、そのまま店舗に合わせて編集できます。</span>
-                  </div>
-                  <div class="b05-template-row">
-                    <select id="b05-template-select" class="form-select">
+                <div class="b05-template-banner">
+                  <label class="b05-field-label" for="b05-template-select">業種別テンプレートから読み込む <span class="b05-badge-opt">任意</span></label>
+                  <div class="b05-template-controls">
+                    <select id="b05-template-select" class="b05-select">
                       <option value="">テンプレートを選択してください…</option>
                     </select>
-                    <button type="button" id="b05-apply-template-btn" class="btn-secondary btn-sm">テンプレートを適用</button>
+                    <button type="button" id="b05-apply-template-btn" class="b05-btn b05-btn-secondary b05-btn-sm" disabled>テンプレートを適用</button>
                   </div>
+                  <div id="b05-template-note" class="b05-template-preview-note" hidden></div>
                 </div>
 
-                <div class="form-group">
-                  <label for="b05-title">アンケートタイトル <span class="req-mark">*必須（最大200文字）</span></label>
-                  <input id="b05-title" type="text" name="title" class="form-control" required maxlength="200" aria-invalid="false" aria-describedby="b05-title-hint" data-error="b05-title-error" placeholder="例: ご来店後の満足度・メニュー改善アンケート">
-                  <div class="b05-field-meta">
-                    <span id="b05-title-hint" class="form-hint-text">回答画面と管理一覧に表示される名称です。</span>
+                <div class="b05-field">
+                  <div class="b05-field-label-row">
+                    <label class="b05-field-label" for="b05-title">アンケートタイトル <span class="b05-badge-req">必須</span></label>
                     <span id="b05-title-counter" class="b05-char-counter">0 / 200</span>
                   </div>
+                  <input id="b05-title" type="text" name="title" class="b05-input" required maxlength="200" aria-invalid="false" data-error="b05-title-error" placeholder="例: ご来店アンケート">
                   <div id="b05-title-error" class="form-error-msg">アンケートタイトルを1〜200文字で入力してください。</div>
                 </div>
 
-                <div class="form-group">
-                  <label for="b05-description">お客様への案内文 <span class="opt-mark">（任意・最大500文字）</span></label>
-                  <textarea id="b05-description" name="description" class="form-control auto-grow-textarea" maxlength="500" rows="2" aria-invalid="false" aria-describedby="b05-desc-hint" data-error="b05-desc-error" placeholder="例: 本日はご来店ありがとうございます。1分ほどでご感想をお聞かせください。"></textarea>
-                  <span id="b05-desc-hint" class="form-hint-text">回答フォーム上部に表示する挨拶文です。お礼クーポンの案内にも使えます。</span>
+                <div class="b05-field">
+                  <div class="b05-field-label-row">
+                    <label class="b05-field-label" for="b05-description">お客様への案内文 <span class="b05-badge-opt">任意</span></label>
+                    <span id="b05-desc-counter" class="b05-char-counter">0 / 500</span>
+                  </div>
+                  <textarea id="b05-description" name="description" class="b05-textarea auto-grow-textarea" maxlength="500" rows="3" aria-invalid="false" data-error="b05-desc-error" placeholder="例: 本日はご来店ありがとうございます。より良いお店づくりのため、1分ほどご感想をお聞かせください。"></textarea>
                   <div id="b05-desc-error" class="form-error-msg">案内文は500文字以内で入力してください。</div>
                 </div>
 
-                <div class="form-grid-2">
-                  <div class="form-group">
-                    <label for="b05-coupon-select">回答お礼クーポン <span class="opt-mark">（任意）</span></label>
-                    <select id="b05-coupon-select" name="rewardCouponId" class="form-select">
+                <div class="b05-field-row-2">
+                  <div class="b05-field">
+                    <div class="b05-field-label-row">
+                      <label class="b05-field-label" for="b05-coupon-select">回答お礼クーポン <span class="b05-badge-opt">任意</span></label>
+                      <a id="b05-new-coupon-link" class="b05-new-coupon-btn" href="${pageContext.request.contextPath}/index.jsp#s29" target="_blank" rel="noopener noreferrer" aria-label="クーポンを新規作成する（別タブで開く）">
+                        <span>クーポンを新規作成する</span>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                      </a>
+                    </div>
+                    <select id="b05-coupon-select" name="rewardCouponId" class="b05-select">
                       <option value="">お礼クーポンを設定しない</option>
                     </select>
-                    <span class="form-hint-text">設定すると、回答完了時に住民のクーポン一覧へ自動付与されます。</span>
                   </div>
-                  <div class="form-group">
-                    <label for="b05-ends-at">公開終了日時 <span class="opt-mark">（任意・未指定で無期限）</span></label>
-                    <input id="b05-ends-at" type="datetime-local" name="endsAt" class="form-control" aria-invalid="false" aria-describedby="b05-ends-hint" data-error="b05-ends-error">
-                    <span id="b05-ends-hint" class="form-hint-text">公開開始日時より後の日時のみ設定できます。</span>
+                  <div class="b05-field">
+                    <div class="b05-field-label-row">
+                      <label class="b05-field-label" for="b05-ends-at">公開終了日時 <span class="b05-badge-opt">任意</span></label>
+                    </div>
+                    <input id="b05-ends-at" type="datetime-local" name="endsAt" class="b05-input" aria-invalid="false" data-error="b05-ends-error">
                     <div id="b05-ends-error" class="form-error-msg">公開終了日時は現在時刻より後の日時を指定してください。</div>
                   </div>
                 </div>
-              </fieldset>
-
-              <fieldset class="form-section-block form-fieldset-reset">
-                <legend class="form-block-title">2. 設問の設定（Q1固定 ＋ 独自設問 最大9問）</legend>
-
-                <div class="b05-fixed-q1-card" aria-label="Q1 固定必須設問">
-                  <div class="b05-q-head">
-                    <div class="b05-q-title-group">
-                      <span class="badge-status status-voting">Q1 固定・必須</span>
-                      <strong>本日の店舗の総合満足度をお聞かせください</strong>
-                    </div>
-                    <span class="qual-badge">5段階星評価（1〜5）</span>
-                  </div>
-                  <p class="form-hint-text">全店舗共通の総合評価項目です。回答時の1問目に自動表示され、削除や形式変更はできません。</p>
-                </div>
-
-                <div id="b05-questions-container" class="b05-questions-stack" aria-live="polite"></div>
-
-                <div class="b05-add-q-bar">
-                  <button type="button" id="b05-add-question-btn" class="btn-secondary">＋ 独自設問を追加する</button>
-                  <span id="b05-question-limit-note" class="form-hint-text">現在 0 / 9 問（Q2〜Q10まで追加可能）</span>
-                </div>
-              </fieldset>
-
-              <div class="form-actions-bar form-actions-split">
-                <div class="matching-action-left">
-                  <a class="btn-secondary" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyManage.action">一覧へ戻る</a>
-                  <button type="button" id="b05-save-draft-btn" class="btn-secondary">下書き保存する</button>
-                </div>
-                <button type="submit" id="b05-to-preview-btn" class="btn-primary">保存して公開前プレビューへ →</button>
               </div>
-            </form>
-          </div>
+            </section>
+
+            <section class="b05-questions-section" aria-labelledby="b05-sec2-heading">
+              <div class="b05-section-head b05-section-head-plain">
+                <h2 id="b05-sec2-heading" class="b05-section-title">
+                  <span class="b05-section-num">2</span>設問の設定（Q1固定 ＋ 独自設問 最大9問）
+                </h2>
+                <span id="b05-question-limit-note" class="b05-q-limit-label">現在 0 / 9 問</span>
+              </div>
+
+              <div class="b05-fixed-q1-card" aria-label="Q1 固定必須設問">
+                <div class="b05-q1-top">
+                  <div class="b05-q1-badges">
+                    <span class="b05-q1-num-badge">Q1</span>
+                    <span class="b05-badge-req">必須</span>
+                  </div>
+                  <span class="b05-q1-lock-pill">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true">
+                      <rect x="3" y="11" width="18" height="11" rx="2"/>
+                      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                    </svg>
+                    固定設問・編集不可
+                  </span>
+                </div>
+                <div class="b05-q1-body">
+                  <p class="b05-q1-question-text">本日の店舗の総合満足度をお聞かせください</p>
+                  <span class="b05-q1-star-preview">
+                    <span class="b05-q1-stars" aria-hidden="true">★★★★★</span>
+                    <span>5段階評価</span>
+                  </span>
+                </div>
+              </div>
+
+              <div id="b05-questions-container" class="b05-questions-stack" aria-live="polite"></div>
+
+              <button type="button" id="b05-add-question-btn" class="b05-btn-ghost-add">＋ 独自設問を追加する</button>
+            </section>
+          </form>
         </div>
 
-        <aside class="o10-side-col" aria-label="作成状況とアンケート設計ガイド">
-          <section class="detail-card o10-card" aria-labelledby="b05-summary-heading">
-            <h2 id="b05-summary-heading" class="o10-card-heading">設定サマリー</h2>
-            <dl id="b05-summary-dl" class="o10-summary-grid"></dl>
+        <aside class="b05-sidebar" aria-label="設定サマリーと設計ガイド">
+          <section class="b05-card b05-summary-card" aria-labelledby="b05-summary-heading">
+            <h2 id="b05-summary-heading" class="b05-sidebar-title">設定サマリー</h2>
+            <dl id="b05-summary-dl" class="b05-summary-list"></dl>
           </section>
 
-          <section class="detail-card o10-card" aria-labelledby="b05-guide-heading">
-            <h2 id="b05-guide-heading" class="o10-card-heading">悪いアンケートの例・設計ガイド</h2>
-            <p class="matching-panel-lead">来店中・食後の短い時間で気持ちよく回答してもらうため、選択式中心で迷わない設問設計をおすすめします。</p>
-            <ul class="b05-bad-example-list">
-              <li class="b05-guide-item">
-                <div class="b05-guide-ng"><span class="b05-tag-ng">NG</span> 自由記述ばかりの設問</div>
-                <p class="b05-guide-good"><span class="b05-tag-ok">改善</span> まずは選択式で要点を聞き、自由記述は最後の1問・任意にする。</p>
-              </li>
-              <li class="b05-guide-item">
-                <div class="b05-guide-ng"><span class="b05-tag-ng">NG</span> 「味と接客と価格はいかがですか？」</div>
-                <p class="b05-guide-good"><span class="b05-tag-ok">改善</span> 1問につき1つのテーマに分け、どれを評価するか明確にする。</p>
-              </li>
-              <li class="b05-guide-item">
-                <div class="b05-guide-ng"><span class="b05-tag-ng">NG</span> 選択肢が偏っている・当てはまる答えがない</div>
-                <p class="b05-guide-good"><span class="b05-tag-ok">改善</span> 肯定〜中立〜改善をバランスよく用意し、最大8択以内で整理する。</p>
-              </li>
-              <li class="b05-guide-item">
-                <div class="b05-guide-ng"><span class="b05-tag-ng">NG</span> 10問以上並べて回答に5分以上かかる</div>
-                <p class="b05-guide-good"><span class="b05-tag-ok">改善</span> Q1を含め3〜5問（1分前後で完了）に絞ると回答率が向上します。</p>
-              </li>
-            </ul>
-          </section>
+          <details class="b05-guide-details">
+            <summary class="b05-guide-summary">
+              <span>回答率が上がる設計のコツ（4件）</span>
+              <svg class="b05-guide-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div class="b05-guide-body">
+              <div class="b05-guide-item">
+                <div class="b05-guide-ng">NG: 自由記述ばかりの設問</div>
+                <div class="b05-guide-ok">選択式で要点を聞き、自由記述は最後の1問・任意にすると負担が減ります。</div>
+              </div>
+              <div class="b05-guide-item">
+                <div class="b05-guide-ng">NG: 「味と接客と価格はいかがですか？」</div>
+                <div class="b05-guide-ok">1問につき1テーマに分けると、改善ポイントが明確に集計できます。</div>
+              </div>
+              <div class="b05-guide-item">
+                <div class="b05-guide-ng">NG: 選択肢が偏っている・多すぎる</div>
+                <div class="b05-guide-ok">肯定〜中立〜改善をバランスよく用意し、3〜5択に収めるのが見やすいです。</div>
+              </div>
+              <div class="b05-guide-item">
+                <div class="b05-guide-ng">NG: 10問以上で回答に5分かかる</div>
+                <div class="b05-guide-ok">Q1を含め3〜5問（約1分）に絞ると回答率が大きく上がります。</div>
+              </div>
+            </div>
+          </details>
         </aside>
+      </div>
+
+      <div id="b05-sticky-footer" class="b05-sticky-footer-bar">
+        <div class="b05-sticky-footer-inner">
+          <div class="b05-footer-left">
+            <a class="b05-btn b05-btn-secondary" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyManage.action">一覧へ戻る</a>
+            <button type="button" id="b05-save-draft-btn" class="b05-btn b05-btn-secondary">下書き保存する</button>
+          </div>
+          <div class="b05-footer-right">
+            <button type="submit" form="b05-survey-form" id="b05-to-preview-btn" class="b05-btn b05-btn-primary">保存して公開前プレビューへ →</button>
+          </div>
+        </div>
       </div>
     </section>
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v2" />
+  <jsp:param name="assetVersion" value="20261212_survey_v7" />
 </jsp:include>
