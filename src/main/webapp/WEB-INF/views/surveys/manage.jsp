@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート管理 | マチリク" />
   <jsp:param name="description" value="店舗で回答してもらう来店アンケートの作成、公開状態管理、QR掲示、集計結果を確認します。" />
   <jsp:param name="pageScreenId" value="s22" />
-  <jsp:param name="assetVersion" value="20261212_survey_v13" />
+  <jsp:param name="assetVersion" value="20261212_survey_v15" />
 </jsp:include>
 
     <section id="b04-section" class="screen-view b04-view" data-screen="B04">
@@ -133,5 +133,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s22" />
-  <jsp:param name="assetVersion" value="20261212_survey_v13" />
+  <jsp:param name="assetVersion" value="20261212_survey_v15" />
 </jsp:include>

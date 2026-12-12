@@ -234,6 +234,7 @@ window.MachirikuSurveyPages = (function () {
       }
     }
     if (typeof document !== "undefined" && typeof document.execCommand === "function") {
+      const previousFocus = document.activeElement;
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.setAttribute("readonly", "");
@@ -248,8 +249,10 @@ window.MachirikuSurveyPages = (function () {
         copied = document.execCommand("copy");
       } catch (_) {
         copied = false;
+      } finally {
+        ta.remove();
+        previousFocus?.focus?.({ preventScroll: true });
       }
-      ta.remove();
       return copied;
     }
     return false;
@@ -410,10 +413,22 @@ window.MachirikuSurveyPages = (function () {
       const qr = window.qrcode(0, "M");
       qr.addData(targetUrl);
       qr.make();
-      container.innerHTML = qr.createImgTag(5, 8, altText || "来店アンケート回答用QRコード");
-      const img = container.querySelector("img");
-      if (img && !img.getAttribute("alt")) {
-        img.setAttribute("alt", altText || "来店アンケート回答用QRコード");
+      if (typeof qr.createSvgTag === "function") {
+        container.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+        const svg = container.querySelector("svg");
+        if (svg) {
+          svg.setAttribute("role", "img");
+          svg.setAttribute("aria-label", altText || "来店アンケート回答用QRコード");
+          svg.setAttribute("shape-rendering", "crispEdges");
+          const path = svg.querySelector("path");
+          if (path) path.setAttribute("fill", "#18201c");
+        }
+      } else {
+        container.innerHTML = qr.createImgTag(5, 4, altText || "来店アンケート回答用QRコード");
+        const img = container.querySelector("img");
+        if (img && !img.getAttribute("alt")) {
+          img.setAttribute("alt", altText || "来店アンケート回答用QRコード");
+        }
       }
     } catch (err) {
       const msg = document.createElement("p");
@@ -2004,6 +2019,67 @@ window.MachirikuSurveyPages = (function () {
   // =========================================================================
   // B06 (S25): 店内掲示用QR
   // =========================================================================
+  let b06PopTheme = "classic";
+  let b06CopyTimer = null;
+  let b06LastCopyStatus = "";
+  const B06_GIFT_ICON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>';
+
+  function formatCouponPopLabel(coupon) {
+    if (!coupon) return "";
+    const title = String(coupon.title || "").trim();
+    const val = String(coupon.discountValue || "").trim();
+    if (title && val) {
+      return title.includes(val) ? title : `${title}（${val}）`;
+    }
+    return title || val;
+  }
+
+  function downloadQrPng(targetUrl, surveyId) {
+    if (!window.qrcode) {
+      showToast("QRコード生成ライブラリを読み込めませんでした");
+      return false;
+    }
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(targetUrl);
+      qr.make();
+      const moduleCount = qr.getModuleCount();
+      const scale = 16;
+      const quiet = 4;
+      const canvasSize = (moduleCount + quiet * 2) * scale;
+      const canvas = document.createElement("canvas");
+      canvas.width = canvasSize;
+      canvas.height = canvasSize;
+      const ctx = canvas.getContext?.("2d");
+      if (!ctx) {
+        showToast("PNG画像の生成に対応していない環境です");
+        return false;
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvasSize, canvasSize);
+      ctx.fillStyle = "#18201c";
+      for (let r = 0; r < moduleCount; r += 1) {
+        for (let c = 0; c < moduleCount; c += 1) {
+          if (qr.isDark(r, c)) {
+            ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+          }
+        }
+      }
+      const safeId = String(surveyId || "survey").replace(/[^a-zA-Z0-9_-]/g, "");
+      const link = document.createElement("a");
+      link.download = `machiriku-survey-qr-${safeId || "pop"}.png`;
+      link.href = canvas.toDataURL("image/png");
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showToast("QRコード画像（PNG）を保存しました");
+      return true;
+    } catch (_) {
+      showToast("QRコード画像（PNG）の保存に失敗しました");
+      return false;
+    }
+  }
+
   function hydrateB06(params = {}) {
     if (!document.getElementById("b06-section")) return false;
     showRoleNotice("b06-role-notice", "b06-role-switch-btn", ["business", "admin"], "出店事業主", "business");
@@ -2034,10 +2110,8 @@ window.MachirikuSurveyPages = (function () {
       draftGateEl.hidden = false;
       contentEl.hidden = true;
       if (badgeEl) {
-        const draftBadge = statusBadgeMeta("DRAFT");
-        badgeEl.hidden = false;
-        badgeEl.className = `badge-status ${draftBadge.cls}`;
-        badgeEl.textContent = draftBadge.label;
+        badgeEl.hidden = true;
+        badgeEl.textContent = "";
       }
       const previewLink = document.getElementById("b06-to-preview-link");
       const editLink = document.getElementById("b06-to-edit-link");
@@ -2050,15 +2124,15 @@ window.MachirikuSurveyPages = (function () {
     draftGateEl.hidden = true;
     contentEl.hidden = false;
 
-    const badge = statusBadgeMeta(survey.surveyStatus);
+    const isClosed = survey.surveyStatus === "CLOSED";
     if (badgeEl) {
       badgeEl.hidden = false;
-      badgeEl.className = `badge-status ${badge.cls}`;
-      badgeEl.textContent = badge.label;
+      badgeEl.className = `b06-status-badge ${isClosed ? "is-closed" : "is-open"}`;
+      badgeEl.textContent = isClosed ? "受付終了" : "公開中";
     }
 
     const closedNotice = document.getElementById("b06-closed-notice");
-    if (closedNotice) closedNotice.hidden = survey.surveyStatus !== "CLOSED";
+    if (closedNotice) closedNotice.hidden = !isClosed;
 
     const relativeAnswerPath = surveyUrl("r03", {
       id: survey.id,
@@ -2071,20 +2145,75 @@ window.MachirikuSurveyPages = (function () {
 
     setText("b06-pop-store", survey.storeName);
     setText("b06-pop-survey-title", survey.title);
-    setText("b06-pop-period", formatPeriodText(survey));
-    setText("b06-pop-url-text", `回答URL: ${absoluteAnswerUrl}`);
+    setText("b06-side-store", survey.storeName);
+    setText("b06-side-title", survey.title);
 
+    const periodEl = document.getElementById("b06-pop-period");
+    if (periodEl) {
+      if (survey.endsAt) {
+        const endDateStr = formatDateOnly(survey.endsAt);
+        periodEl.textContent = isClosed ? `回答期限：${endDateStr}（受付終了）` : `回答期限：${endDateStr}まで`;
+        periodEl.hidden = false;
+      } else {
+        periodEl.textContent = "";
+        periodEl.hidden = true;
+      }
+    }
+
+    const urlInput = document.getElementById("b06-answer-url-input");
+    if (urlInput) {
+      urlInput.value = absoluteAnswerUrl;
+      if (urlInput.dataset.bound !== "true") {
+        urlInput.dataset.bound = "true";
+        urlInput.addEventListener("click", () => urlInput.select?.());
+      }
+    }
+
+    const incentiveEl = document.getElementById("b06-pop-incentive");
     const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
-    setText("b06-pop-incentive", coupon
-      ? `ご回答お礼: ${coupon.discountValue} クーポン進呈（${coupon.title}）`
-      : "いただいたご感想は今後のお店づくりに大切に活かします");
+    if (incentiveEl) {
+      if (coupon) {
+        incentiveEl.className = "b06-pop-reward";
+        incentiveEl.innerHTML = `
+          <div class="b06-pop-reward-icon" aria-hidden="true">${B06_GIFT_ICON_SVG}</div>
+          <div class="b06-pop-reward-text">
+            <span class="b06-pop-reward-eyebrow">ご回答お礼クーポン進呈</span>
+            <span class="b06-pop-reward-main">${escapeHtml(formatCouponPopLabel(coupon))}</span>
+          </div>
+        `;
+      } else {
+        incentiveEl.className = "b06-pop-reward is-plain";
+        incentiveEl.textContent = "いただいたご感想は今後のお店づくりに大切に活かします";
+      }
+    }
+
+    const popSheet = document.getElementById("b06-pop-sheet");
+    const styleSwitcher = document.getElementById("b06-style-switcher");
+    const applyB06Theme = (theme) => {
+      b06PopTheme = theme === "minimal" ? "minimal" : "classic";
+      if (popSheet) popSheet.classList.toggle("theme-minimal", b06PopTheme === "minimal");
+      styleSwitcher?.querySelectorAll("[data-b06-theme]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", btn.getAttribute("data-b06-theme") === b06PopTheme ? "true" : "false");
+      });
+    };
+    applyB06Theme(b06PopTheme);
+    if (styleSwitcher && styleSwitcher.dataset.bound !== "true") {
+      styleSwitcher.dataset.bound = "true";
+      styleSwitcher.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-b06-theme]");
+        if (!btn) return;
+        applyB06Theme(btn.getAttribute("data-b06-theme"));
+      });
+    }
 
     renderQrInto("b06-qr-container", absoluteAnswerUrl, `${survey.storeName} 来店アンケートQRコード`);
 
     const openAnswerLink = document.getElementById("b06-open-answer-link");
     const openResultLink = document.getElementById("b06-open-result-link");
+    const openPreviewLink = document.getElementById("b06-open-preview-link");
     if (openAnswerLink) openAnswerLink.href = relativeAnswerPath;
     if (openResultLink) openResultLink.href = surveyUrl("b07", { id: survey.id });
+    if (openPreviewLink) openPreviewLink.href = surveyUrl("s24", { id: survey.id });
 
     const printBtn = document.getElementById("b06-print-btn");
     if (printBtn && printBtn.dataset.bound !== "true") {
@@ -2092,14 +2221,34 @@ window.MachirikuSurveyPages = (function () {
       printBtn.addEventListener("click", () => window.print());
     }
 
+    const downloadBtn = document.getElementById("b06-download-qr-btn");
+    if (downloadBtn) {
+      downloadBtn.onclick = () => downloadQrPng(absoluteAnswerUrl, survey.id);
+    }
+
     const copyBtn = document.getElementById("b06-copy-url-btn");
+    const copyStatusEl = document.getElementById("b06-copy-status");
     if (copyBtn) {
       copyBtn.onclick = async () => {
         const copied = await copyTextWithFallback(absoluteAnswerUrl);
+        if (b06CopyTimer) clearTimeout(b06CopyTimer);
         if (copied) {
+          copyBtn.textContent = "✓ コピー済";
           showToast("回答用URLをクリップボードにコピーしました");
+          let statusMsg = "回答用URLをコピーしました";
+          if (statusMsg === b06LastCopyStatus) statusMsg += "\u00A0";
+          b06LastCopyStatus = statusMsg;
+          if (copyStatusEl) copyStatusEl.textContent = statusMsg;
+          b06CopyTimer = setTimeout(() => {
+            copyBtn.textContent = "URLをコピー";
+            if (copyStatusEl) copyStatusEl.textContent = "";
+          }, 2200);
         } else {
           showToast("URLをコピーできませんでした（表示中のURLを手動でコピーしてください）");
+          let statusMsg = "URLのコピーに失敗しました";
+          if (statusMsg === b06LastCopyStatus) statusMsg += "\u00A0";
+          b06LastCopyStatus = statusMsg;
+          if (copyStatusEl) copyStatusEl.textContent = statusMsg;
         }
       };
     }
