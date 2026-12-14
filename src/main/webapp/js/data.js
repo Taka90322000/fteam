@@ -2459,7 +2459,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "tpl-q-101-5",
           questionNo: 5,
-          questionText: "お店へのご感想・ご要望があればお聞かせください（任意）",
+          questionText: "お店へのご感想・ご要望があればお聞かせください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2519,7 +2519,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "tpl-q-102-5",
           questionNo: 5,
-          questionText: "お気づきの点やスタッフへのメッセージ（任意）",
+          questionText: "お気づきの点やスタッフへのメッセージ",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2566,7 +2566,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "tpl-q-203-4",
           questionNo: 4,
-          questionText: "お探しの商品やご要望があればご記入ください（任意）",
+          questionText: "お探しの商品やご要望があればご記入ください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2612,7 +2612,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "tpl-q-301-4",
           questionNo: 4,
-          questionText: "施術やサービスへのご感想をお聞かせください（任意）",
+          questionText: "施術やサービスへのご感想をお聞かせください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2659,7 +2659,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "tpl-q-401-4",
           questionNo: 4,
-          questionText: "ご意見・ご要望があればご記入ください（任意）",
+          questionText: "ご意見・ご要望があればご記入ください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2754,7 +2754,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "q-init-01-5",
           questionNo: 5,
-          questionText: "お店へのご感想・ご要望があればお聞かせください（任意）",
+          questionText: "お店へのご感想・ご要望があればお聞かせください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
@@ -2865,7 +2865,7 @@ window.MACHIRIKU_DATA = (function() {
         {
           id: "q-init-02-3",
           questionNo: 3,
-          questionText: "今後期待したいメニューやご要望があればお書きください（任意）",
+          questionText: "今後期待したいメニューやご要望があればお書きください",
           answerKind: "TEXT",
           isRequired: false,
           options: []
