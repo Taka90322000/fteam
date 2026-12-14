@@ -3,7 +3,7 @@
   <jsp:param name="title" value="開店のようす・出店進捗 | マチリク" />
   <jsp:param name="description" value="出店が決まった空き店舗の開店準備・工事進捗・オープン予定日を地域住民向けに公開します。" />
   <jsp:param name="pageScreenId" value="s05" />
-  <jsp:param name="assetVersion" value="20261212_survey_v17" />
+  <jsp:param name="assetVersion" value="20261212_survey_v19" />
 </jsp:include>
 
     <section id="s05-section" class="screen-view s05-view" data-screen="S05">
@@ -110,5 +110,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s05" />
-  <jsp:param name="assetVersion" value="20261212_survey_v17" />
+  <jsp:param name="assetVersion" value="20261212_survey_v19" />
 </jsp:include>

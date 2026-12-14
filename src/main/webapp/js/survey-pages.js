@@ -2653,52 +2653,387 @@ window.MachirikuSurveyPages = (function () {
   }
 
   // =========================================================================
-  // B07 (S27): 来店アンケート集計
+  // B07 (S27): 来店アンケート集計ダッシュボード
   // =========================================================================
-  let b07CrossAxis = "age";
+  const B07_AGE_ORDER = ["10代", "10代以下", "20代", "30代", "40代", "50代", "60代以上", "未回答"];
+  const B07_GENDER_ORDER = ["女性", "男性", "その他", "未回答"];
+  const B07_DEMO_COLORS = [
+    "var(--b07-demo-c1)",
+    "var(--b07-demo-c2)",
+    "var(--b07-demo-c3)",
+    "var(--b07-demo-c4)",
+    "var(--b07-demo-c5)"
+  ];
+  const B07_GENDER_COLOR_MAP = {
+    "女性": "var(--b07-demo-c2)",
+    "男性": "var(--b07-demo-c4)",
+    "その他": "var(--b07-demo-c5)",
+    "未回答": "var(--b07-demo-c5)"
+  };
+  const B07_AXIS_LABELS = { age: "年代", gender: "性別", municipality: "市区町村" };
+  const B07_STAR_SVG_PATH = "M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z";
+  const B07_COLLATOR = typeof Intl !== "undefined" && Intl.Collator
+    ? new Intl.Collator("ja", { numeric: true, sensitivity: "base" })
+    : null;
+
   let b07SelectedSurveyId = null;
+  let b07ChoiceSort = "count";
+  let b07VocFilter = "ALL";
+  let b07VocSearch = "";
+  let b07VocSort = "newest";
+  let b07ExpandedComments = new Set();
+  let b07CrossAxis = "age";
+  let b07CrossSortKey = "default";
+  let b07CrossSortDir = "desc";
 
-  function buildCrossRows(responses, axis) {
+  function b07SafePct(num, den) {
+    if (!Number.isFinite(num) || !Number.isFinite(den) || den <= 0) return 0;
+    return Math.max(0, Math.min(100, Math.round((num / den) * 100)));
+  }
+
+  function b07SafeAvg(values) {
+    const nums = values.filter(Number.isFinite);
+    if (!nums.length) return null;
+    return nums.reduce((a, b) => a + b, 0) / nums.length;
+  }
+
+  function b07NormalizeDemo(response, axis) {
+    if (axis === "age") {
+      const v = String(response?.ageGroupSnapshot || "").trim();
+      return (!v || v === "未設定") ? "未回答" : v;
+    }
+    if (axis === "gender") {
+      const v = String(response?.genderSnapshot || "").trim();
+      return (!v || v === "未設定" || v === "回答しない") ? "未回答" : v;
+    }
+    const v = String(response?.municipalitySnapshot || "").trim();
+    return (!v || v === "未設定") ? "未回答" : v;
+  }
+
+  function b07RenderStarMeterHtml(avg) {
+    const pct = avg == null ? 0 : Math.max(0, Math.min(100, (avg / 5) * 100));
+    const starSvg = (color) => `<svg viewBox="0 0 24 24" fill="${color}" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>`;
+    return `
+      <div class="b07-star-meter-layer">${Array(5).fill(starSvg("#e4e6df")).join("")}</div>
+      <div class="b07-star-meter-layer b07-star-meter-fill" style="width:${pct.toFixed(1)}%;">${Array(5).fill(starSvg("#e09f1f")).join("")}</div>
+    `;
+  }
+
+  function b07ComputeChoiceStats(q, responses) {
+    const qAnswers = responses
+      .map(r => (r.answers || []).find(a => a.questionId === q.id && a.optionId))
+      .filter(Boolean);
+    const validCount = qAnswers.length;
+    const knownOptionIds = new Set((q.options || []).map(o => o.id));
+    const deletedOptionCount = qAnswers.filter(a => !knownOptionIds.has(a.optionId)).length;
+
+    const items = (q.options || []).map((opt, idx) => {
+      const count = qAnswers.filter(a => a.optionId === opt.id).length;
+      return {
+        label: opt.optionText,
+        count,
+        pct: b07SafePct(count, validCount),
+        origIndex: idx
+      };
+    });
+    if (deletedOptionCount > 0) {
+      items.push({
+        label: "その他の選択肢（削除済み）",
+        count: deletedOptionCount,
+        pct: b07SafePct(deletedOptionCount, validCount),
+        origIndex: items.length
+      });
+    }
+
+    const posCounts = items.filter(i => i.count > 0).map(i => i.count);
+    const maxCount = posCounts.length ? Math.max(...posCounts) : 0;
+    const minPosCount = posCounts.length ? Math.min(...posCounts) : 0;
+    const topItems = items.filter(i => i.count > 0 && i.count === maxCount);
+    const isAllTied = posCounts.length > 1 && maxCount === minPosCount;
+    const highlightTop = maxCount > 0 && !isAllTied && topItems.length <= 2;
+
+    return {
+      validCount,
+      validPct: b07SafePct(validCount, responses.length),
+      items,
+      maxCount,
+      topItems,
+      isAllTied,
+      highlightTop
+    };
+  }
+
+  function b07ComputeCrossRows(responses, axis, overallAvg) {
     const groups = new Map();
-    const keyOrder = axis === "age"
-      ? ["10代", "20代", "30代", "40代", "50代", "60代以上", "未設定"]
-      : (axis === "gender" ? ["女性", "男性", "その他", "未回答"] : []);
-
-    keyOrder.forEach(k => groups.set(k, []));
-
     responses.forEach((r) => {
-      let key;
-      if (axis === "age") key = r.ageGroupSnapshot || "未設定";
-      else if (axis === "gender") key = r.genderSnapshot || "未回答";
-      else key = r.municipalitySnapshot || "未設定";
+      const key = b07NormalizeDemo(r, axis);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(r);
     });
+    const total = responses.length;
+    const baseAvg = overallAvg == null ? 0 : Number(overallAvg.toFixed(1));
 
-    const entries = Array.from(groups.entries()).filter(([, list]) => list.length > 0);
-    if (axis === "municipality") {
-      entries.sort((a, b) => b[1].length - a[1].length);
-    }
-    return entries.map(([label, list]) => {
-      const count = list.length;
-      const avg = (list.reduce((s, r) => s + (Number(r.rating) || 0), 0) / count).toFixed(1);
-      const posRate = Math.round((list.filter(r => Number(r.rating) >= 4).length / count) * 100);
-      const share = Math.round((count / responses.length) * 1000) / 10;
-      return { label, count, share, avg, posRate };
+    return Array.from(groups.entries()).map(([label, list]) => {
+      const ratings = list.map(r => Number(r.rating)).filter(Number.isFinite);
+      const avgRaw = b07SafeAvg(ratings);
+      const avgFixed = avgRaw == null ? null : Number(avgRaw.toFixed(1));
+      const delta = avgFixed == null ? 0 : Number((avgFixed - baseAvg).toFixed(1));
+      const posCount = ratings.filter(v => v >= 4).length;
+      return {
+        label,
+        count: list.length,
+        pct: b07SafePct(list.length, total),
+        avg: avgFixed,
+        delta,
+        posCount,
+        posPct: b07SafePct(posCount, ratings.length),
+        isUnset: label === "未回答"
+      };
     });
+  }
+
+  function b07SortCrossRows(rows, axis, sortKey, sortDir) {
+    const normal = rows.filter(r => !r.isUnset);
+    const unset = rows.filter(r => r.isUnset);
+
+    normal.sort((a, b) => {
+      if (sortKey === "default") {
+        if (axis === "age") {
+          const ia = B07_AGE_ORDER.indexOf(a.label);
+          const ib = B07_AGE_ORDER.indexOf(b.label);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        }
+        if (axis === "gender") {
+          const ia = B07_GENDER_ORDER.indexOf(a.label);
+          const ib = B07_GENDER_ORDER.indexOf(b.label);
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        }
+        if (b.count !== a.count) return b.count - a.count;
+        return (b.avg || 0) - (a.avg || 0);
+      }
+      let cmp = 0;
+      if (sortKey === "label") {
+        if (axis === "age") {
+          cmp = (B07_AGE_ORDER.indexOf(a.label) === -1 ? 99 : B07_AGE_ORDER.indexOf(a.label)) -
+                (B07_AGE_ORDER.indexOf(b.label) === -1 ? 99 : B07_AGE_ORDER.indexOf(b.label));
+        } else {
+          cmp = B07_COLLATOR ? B07_COLLATOR.compare(a.label, b.label) : a.label.localeCompare(b.label, "ja");
+        }
+      } else if (sortKey === "count") {
+        cmp = a.count - b.count;
+      } else if (sortKey === "avg") {
+        cmp = (a.avg || 0) - (b.avg || 0);
+      } else if (sortKey === "pos") {
+        cmp = a.posPct - b.posPct;
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+
+    return normal.concat(unset);
+  }
+
+  function b07ResolveChoiceLabel(q, optionId) {
+    if (!optionId) return "";
+    const found = (q.options || []).find(o => o.id === optionId);
+    return found ? found.optionText : "その他の選択肢（削除済み）";
+  }
+
+  function b07FormatSelectOptionLabel(survey) {
+    const statusLabel = statusBadgeMeta(survey.surveyStatus).label;
+    const rawTitle = String(survey.title || "").trim();
+    const cleanTitle = rawTitle
+      .replace(/(?:[（(]\s*(?:下書き|公開中|受付終了|未公開)\s*[）)]\s*)+$/, "")
+      .trim() || rawTitle;
+    return `${survey.storeName}｜${cleanTitle}（${statusLabel}）`;
+  }
+
+  function b07ExtractComments(survey, responses) {
+    const textQuestions = (survey.questions || []).filter(q => q.answerKind === "TEXT");
+    const singleQuestions = (survey.questions || []).filter(q => q.answerKind === "SINGLE");
+    const tagQuestions = singleQuestions.slice(0, 3);
+    const entries = [];
+
+    responses.forEach((r, rIdx) => {
+      const ctxTags = [];
+      tagQuestions.forEach((sq) => {
+        const ans = (r.answers || []).find(
+          a => a.questionId === sq.id && a.optionId != null && String(a.optionId).trim() !== ""
+        );
+        if (!ans) return;
+        const label = b07ResolveChoiceLabel(sq, ans.optionId).trim();
+        if (!label || label === "その他" || label === "特にない") return;
+        const qText = String(sq.questionText || "");
+        let prefix = `Q${sq.questionNo}`;
+        let variant = "";
+        if (/目的|きっかけ/.test(qText)) {
+          prefix = "目的";
+        } else if (/満足|良かった|強み/.test(qText)) {
+          prefix = "満足";
+          variant = "is-strength";
+        } else if (/嬉しい|要望|改善|期待|サービス|増やしてほしい|充実/.test(qText)) {
+          prefix = "要望";
+          variant = "is-demand";
+        }
+        ctxTags.push({ prefix, label, variant });
+      });
+
+      textQuestions.forEach((tq) => {
+        const ans = (r.answers || []).find(
+          a => a.questionId === tq.id && typeof a.textAnswer === "string" && a.textAnswer.trim().length > 0
+        );
+        if (!ans) return;
+        entries.push({
+          commentKey: `${r.id || rIdx}_${tq.id}`,
+          questionNo: tq.questionNo,
+          rating: Number(r.rating) || 0,
+          respondedAt: r.respondedAt || "",
+          respondedTs: Date.parse(r.respondedAt || "") || 0,
+          age: b07NormalizeDemo(r, "age"),
+          gender: b07NormalizeDemo(r, "gender"),
+          municipality: b07NormalizeDemo(r, "municipality"),
+          text: ans.textAnswer.trim(),
+          ctxTags
+        });
+      });
+    });
+
+    return { textQuestions, entries };
+  }
+
+  function b07HighlightText(text, query) {
+    const safe = escapeHtml(text);
+    if (!query) return safe;
+    const escapedQ = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return safe.replace(new RegExp(`(${escapedQ})`, "gi"), "<mark>$1</mark>");
+  }
+
+  function b07CsvCell(val) {
+    let s = String(val == null ? "" : val);
+    if (/^[=+\-@]/.test(s)) s = "'" + s;
+    if (/[",\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+    return s;
+  }
+
+  function b07ExportCsv(survey) {
+    const responses = Array.isArray(survey?.responses) ? survey.responses : [];
+    if (!responses.length) return false;
+
+    const ratings = responses.map(r => Number(r.rating)).filter(Number.isFinite);
+    const avg = b07SafeAvg(ratings);
+    const posPct = b07SafePct(ratings.filter(v => v >= 4).length, ratings.length);
+    const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
+    const couponRate = coupon && coupon.issuedCount > 0
+      ? `${b07SafePct(coupon.usedCount, coupon.issuedCount)}% (${coupon.usedCount}/${coupon.issuedCount})`
+      : (coupon ? "0% (0/0)" : "未設定");
+    const nowText = formatDateTime(new Date().toISOString());
+    const singleQs = (survey.questions || []).filter(q => q.answerKind === "SINGLE");
+    const textQs = (survey.questions || []).filter(q => q.answerKind === "TEXT");
+
+    const lines = [];
+    lines.push(["【基本情報・KPIサマリー】"]);
+    lines.push(["店舗名", survey.storeName]);
+    lines.push(["アンケート名", survey.title]);
+    lines.push(["ステータス", statusBadgeMeta(survey.surveyStatus).label]);
+    lines.push(["受付期間", formatPeriodText(survey)]);
+    lines.push(["出力日時", nowText]);
+    lines.push(["回答総数", `${responses.length}件`]);
+    lines.push(["平均総合満足度", avg != null ? avg.toFixed(1) : "—"]);
+    lines.push(["高評価率（★4・★5）", `${posPct}%`]);
+    lines.push(["お礼クーポン利用率", couponRate]);
+    lines.push([]);
+
+    lines.push(["【設問別集計】"]);
+    lines.push(["設問番号", "設問文", "選択肢", "回答数", "構成比(%)"]);
+    [5, 4, 3, 2, 1].forEach((star) => {
+      const cnt = ratings.filter(v => v === star).length;
+      lines.push(["Q1", "店舗の総合満足度", `★${star} ${STAR_LABELS[star]}`, cnt, b07SafePct(cnt, ratings.length)]);
+    });
+    singleQs.forEach((q) => {
+      const st = b07ComputeChoiceStats(q, responses);
+      st.items.forEach((it) => {
+        lines.push([`Q${q.questionNo}`, stripQuestionRequirementSuffix(q.questionText), it.label, it.count, it.pct]);
+      });
+    });
+    lines.push([]);
+
+    lines.push(["【属性別クロス集計】"]);
+    lines.push(["軸", "属性", "回答数", "構成比(%)", "平均満足度", "高評価率(%)"]);
+    ["age", "gender", "municipality"].forEach((ax) => {
+      const rows = b07SortCrossRows(b07ComputeCrossRows(responses, ax, avg), ax, "default", "desc");
+      rows.forEach((r) => {
+        lines.push([B07_AXIS_LABELS[ax], r.label, r.count, r.pct, r.avg != null ? r.avg.toFixed(1) : "—", r.posPct]);
+      });
+    });
+    lines.push([]);
+
+    lines.push(["【回答明細・自由記述】"]);
+    const qHeaders = singleQs.map(q => `Q${q.questionNo}:${stripQuestionRequirementSuffix(q.questionText)}`);
+    const tHeaders = textQs.map(q => `Q${q.questionNo}:${stripQuestionRequirementSuffix(q.questionText)}`);
+    lines.push(["回答日時", "総合満足度", "年代", "性別", "市区町村"].concat(qHeaders).concat(tHeaders));
+    responses.forEach((r) => {
+      const qVals = singleQs.map((q) => {
+        const a = (r.answers || []).find(x => x.questionId === q.id && x.optionId);
+        return a ? b07ResolveChoiceLabel(q, a.optionId) : "";
+      });
+      const tVals = textQs.map((q) => {
+        const a = (r.answers || []).find(x => x.questionId === q.id && typeof x.textAnswer === "string");
+        return a ? a.textAnswer.trim() : "";
+      });
+      lines.push([
+        formatDateTime(r.respondedAt),
+        Number(r.rating) || "",
+        b07NormalizeDemo(r, "age"),
+        b07NormalizeDemo(r, "gender"),
+        b07NormalizeDemo(r, "municipality")
+      ].concat(qVals).concat(tVals));
+    });
+
+    const csvText = lines.map(row => row.map(b07CsvCell).join(",")).join("\r\n");
+    try {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, "0");
+      const compactDate = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+      const safeId = String(survey.id || "survey").replace(/[^a-zA-Z0-9_-]/g, "");
+      const blob = new Blob(["\uFEFF" + csvText], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `machiriku_survey_${safeId}_${compactDate}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`集計データをCSVでダウンロードしました（${responses.length}件）`);
+      return true;
+    } catch (_) {
+      showToast("CSV出力に失敗しました");
+      return false;
+    }
   }
 
   function hydrateB07(params = {}) {
     if (!document.getElementById("b07-section")) return false;
     showRoleNotice("b07-role-notice", "b07-role-switch-btn", ["business", "admin"], "出店事業主", "business");
 
-    const surveys = SurveyRepository.getSurveys();
+    const getReportableSurveys = () => SurveyRepository.getSurveys()
+      .filter(s => s.surveyStatus === "OPEN" || s.surveyStatus === "CLOSED")
+      .sort((a, b) => {
+        const statusDiff = (a.surveyStatus === "OPEN" ? 0 : 1) - (b.surveyStatus === "OPEN" ? 0 : 1);
+        if (statusDiff !== 0) return statusDiff;
+        return getSurveyUpdatedTs(b) - getSurveyUpdatedTs(a);
+      });
+
+    const surveys = getReportableSurveys();
     const noSurveysEl = document.getElementById("b07-no-surveys");
     const dashboardEl = document.getElementById("b07-dashboard");
 
     if (!surveys.length) {
       noSurveysEl.hidden = false;
       dashboardEl.hidden = true;
+      const csvBtn = document.getElementById("b07-export-csv-btn");
+      const printBtn = document.getElementById("b07-print-report-btn");
+      if (csvBtn) csvBtn.disabled = true;
+      if (printBtn) printBtn.disabled = true;
       return true;
     }
 
@@ -2710,7 +3045,7 @@ window.MachirikuSurveyPages = (function () {
     surveys.forEach((s) => {
       const opt = document.createElement("option");
       opt.value = s.id;
-      opt.textContent = `${s.storeName}｜${s.title}（${statusBadgeMeta(s.surveyStatus).label}）`;
+      opt.textContent = b07FormatSelectOptionLabel(s);
       selectEl.appendChild(opt);
     });
 
@@ -2729,34 +3064,587 @@ window.MachirikuSurveyPages = (function () {
     b07SelectedSurveyId = initialSurvey.id;
     selectEl.value = initialSurvey.id;
 
+    const getActiveSurvey = () => {
+      const list = getReportableSurveys();
+      return list.find(s => s.id === b07SelectedSurveyId) || list[0] || null;
+    };
+
+    const supportsAnchorPosition = () => {
+      try {
+        return Boolean(window.CSS && typeof window.CSS.supports === "function" && window.CSS.supports("position-area: block-end"));
+      } catch (_) {
+        return false;
+      }
+    };
+
+    const supportsNativePopover = () => {
+      try {
+        return Boolean(window.HTMLElement && Object.prototype.hasOwnProperty.call(window.HTMLElement.prototype, "popover"));
+      } catch (_) {
+        return false;
+      }
+    };
+
+    const positionMoreMenuFallback = (btn, menu) => {
+      if (!btn || !menu || supportsAnchorPosition()) return;
+      if (typeof btn.getBoundingClientRect !== "function" || typeof menu.getBoundingClientRect !== "function") return;
+      menu.classList.add("is-js-positioned");
+      const btnRect = btn.getBoundingClientRect();
+      const menuRect = menu.getBoundingClientRect();
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      const menuW = menuRect.width || 196;
+      const menuH = menuRect.height || 52;
+      const left = Math.max(8, Math.min(vw - menuW - 8, btnRect.right - menuW));
+      const belowTop = btnRect.bottom + 6;
+      const top = (belowTop + menuH > vh - 8 && btnRect.top - menuH - 6 >= 8)
+        ? btnRect.top - menuH - 6
+        : Math.max(8, belowTop);
+      menu.style.left = `${Math.round(left)}px`;
+      menu.style.top = `${Math.round(top)}px`;
+    };
+
+    const hideMoreMenu = () => {
+      const moreBtn = document.getElementById("b07-more-btn");
+      const moreMenu = document.getElementById("b07-more-menu");
+      if (moreMenu) {
+        if (typeof moreMenu.hidePopover === "function") {
+          try { moreMenu.hidePopover(); } catch (_) {}
+        }
+        moreMenu.classList.remove("is-fallback-open");
+      }
+      if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
+    };
+
+    const pulseVocPanel = () => {
+      const panel = document.getElementById("b07-voc-panel");
+      if (!panel || panel.hidden) return;
+      panel.classList.remove("is-pulse");
+      void panel.offsetWidth;
+      panel.classList.add("is-pulse");
+      panel.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    };
+
+    const renderQ1Panel = (responses) => {
+      const ratings = responses.map(r => Number(r.rating)).filter(Number.isFinite);
+      const avg = b07SafeAvg(ratings);
+      const posCount = ratings.filter(v => v >= 4).length;
+      const posPct = b07SafePct(posCount, ratings.length);
+
+      setText("b07-q1-hero-score", avg != null ? avg.toFixed(1) : "—");
+      const heroStars = document.getElementById("b07-q1-hero-stars");
+      if (heroStars) heroStars.innerHTML = b07RenderStarMeterHtml(avg);
+      setText("b07-q1-hero-meta", `全${ratings.length}件・高評価 ${posPct}%`);
+
+      const distEl = document.getElementById("b07-rating-dist");
+      if (!distEl) return;
+      distEl.innerHTML = [5, 4, 3, 2, 1].map((star) => {
+        const cnt = ratings.filter(v => v === star).length;
+        const pct = b07SafePct(cnt, ratings.length);
+        const starCls = star >= 4 ? "" : star === 3 ? "is-mid" : "is-low";
+        const fillColor = star >= 4 ? "#e09f1f" : star === 3 ? "#76837c" : "#c04b3c";
+        return `
+          <div class="b07-dist-row${cnt === 0 ? " is-empty" : ""}">
+            <span class="b07-dist-label">
+              <span class="b07-dist-star-tag ${starCls} b07-tnum">
+                <svg viewBox="0 0 24 24" fill="${fillColor}" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>
+                ${star}
+              </span>
+              <span class="b07-dist-label-text">${STAR_LABELS[star]}</span>
+            </span>
+            <span class="b07-dist-track" aria-hidden="true">
+              <span class="b07-dist-fill star-${star}" style="width:${pct}%;"></span>
+            </span>
+            <span class="b07-dist-val b07-tnum">${cnt}件 (${pct}%)</span>
+          </div>
+        `;
+      }).join("");
+    };
+
+    const renderDemographics = (responses) => {
+      const demoEl = document.getElementById("b07-demo-summary");
+      if (!demoEl) return;
+      const total = responses.length;
+      const groups = [
+        { label: "年代構成", key: "age", mode: "age" },
+        { label: "性別構成", key: "gender", mode: "gender" },
+        { label: "居住市区町村", key: "municipality", mode: "municipality" }
+      ];
+
+      demoEl.innerHTML = groups.map((g) => {
+        const map = new Map();
+        responses.forEach((r) => {
+          const val = b07NormalizeDemo(r, g.key);
+          map.set(val, (map.get(val) || 0) + 1);
+        });
+        let items = Array.from(map.entries()).map(([label, count]) => ({ label, count }));
+        if (g.mode === "age") {
+          items.sort((a, b) => (B07_AGE_ORDER.indexOf(a.label) === -1 ? 99 : B07_AGE_ORDER.indexOf(a.label)) - (B07_AGE_ORDER.indexOf(b.label) === -1 ? 99 : B07_AGE_ORDER.indexOf(b.label)));
+          items = items.map((it, idx) => ({ ...it, color: it.label === "未回答" ? B07_DEMO_COLORS[4] : B07_DEMO_COLORS[Math.min(idx, 4)] }));
+        } else if (g.mode === "gender") {
+          items.sort((a, b) => (B07_GENDER_ORDER.indexOf(a.label) === -1 ? 99 : B07_GENDER_ORDER.indexOf(a.label)) - (B07_GENDER_ORDER.indexOf(b.label) === -1 ? 99 : B07_GENDER_ORDER.indexOf(b.label)));
+          items = items.map(it => ({ ...it, color: B07_GENDER_COLOR_MAP[it.label] || B07_DEMO_COLORS[4] }));
+        } else {
+          items.sort((a, b) => b.count - a.count);
+          if (items.length > 5) {
+            const top4 = items.slice(0, 4);
+            const otherCount = items.slice(4).reduce((s, x) => s + x.count, 0);
+            items = top4.concat([{ label: "その他", count: otherCount }]);
+          }
+          items = items.map((it, idx) => ({
+            ...it,
+            color: (it.label === "その他" || it.label === "未回答") ? B07_DEMO_COLORS[4] : B07_DEMO_COLORS[Math.min(idx, 4)]
+          }));
+        }
+
+        const maxCount = items.length ? Math.max(...items.map(i => i.count)) : 0;
+        const topItems = items.filter(i => i.count === maxCount);
+        const hasDominant = items.length > 1 && topItems.length === 1;
+        const highlightText = hasDominant ? `${topItems[0].label}が最多（${b07SafePct(topItems[0].count, total)}%）` : "";
+        const ariaSummary = items.map(it => `${it.label} ${b07SafePct(it.count, total)}%`).join("、");
+
+        return `
+          <div class="b07-demo-group">
+            <div class="b07-demo-group-head">
+              <h3 class="b07-demo-group-title">${escapeHtml(g.label)}</h3>
+              ${highlightText ? `<span class="b07-demo-group-highlight b07-tnum">${escapeHtml(highlightText)}</span>` : ""}
+            </div>
+            <div class="b07-demo-stack-bar" role="img" aria-label="${escapeHtml(g.label)}：${escapeHtml(ariaSummary)}">
+              ${items.map(it => `<div class="b07-demo-stack-seg" style="flex:${it.count} 0 0; background:${it.color};" title="${escapeHtml(it.label)}: ${it.count}件 (${b07SafePct(it.count, total)}%)"></div>`).join("")}
+            </div>
+            <div class="b07-demo-legend">
+              ${items.map(it => `
+                <span class="b07-demo-legend-item b07-tnum${hasDominant && it.count === maxCount ? " is-dominant" : ""}">
+                  <span class="b07-demo-dot" style="background:${it.color};" aria-hidden="true"></span>
+                  <span class="b07-demo-legend-name">${escapeHtml(it.label)}</span>
+                  <span class="b07-demo-legend-val">${it.count}件 (${b07SafePct(it.count, total)}%)</span>
+                </span>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }).join("");
+    };
+
+    const renderChoiceQuestions = (survey, responses) => {
+      const panelEl = document.getElementById("b07-choice-panel");
+      const gridEl = document.getElementById("b07-questions-results");
+      if (!gridEl) return;
+
+      const singleQs = (survey.questions || []).filter(q => q.answerKind === "SINGLE");
+      if (panelEl) panelEl.hidden = !singleQs.length;
+      if (!singleQs.length) {
+        gridEl.innerHTML = "";
+        return;
+      }
+
+      gridEl.dataset.count = String(singleQs.length);
+      gridEl.dataset.oddTail = singleQs.length >= 5 && singleQs.length % 2 === 1 ? "true" : "false";
+
+      document.querySelectorAll("#b07-choice-sort-group [data-b07-choice-sort]").forEach((btn) => {
+        const active = btn.getAttribute("data-b07-choice-sort") === b07ChoiceSort;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+
+      gridEl.innerHTML = singleQs.map((q) => {
+        const stats = b07ComputeChoiceStats(q, responses);
+        const sortedItems = stats.items.slice().sort((a, b) => {
+          if (b07ChoiceSort === "count") {
+            if (b.count !== a.count) return b.count - a.count;
+            return a.origIndex - b.origIndex;
+          }
+          return a.origIndex - b.origIndex;
+        });
+        const topTagLabel = stats.topItems.length === 2 ? "同率1位" : "最多";
+        const warnValid = stats.validPct < 80;
+
+        return `
+          <article class="b07-q-result-card">
+            <div class="b07-q-meta-bar">
+              <span class="b07-q-meta-left">
+                <span class="b07-q-num-badge">Q${q.questionNo}</span>
+                <span class="b07-q-role-label">単一選択</span>
+                <span class="b07-q-req-pill ${q.isRequired ? "is-required" : "is-optional"}">${q.isRequired ? "必須" : "任意"}</span>
+              </span>
+              <span class="b07-q-valid-badge b07-tnum${warnValid ? " is-warn" : ""}">回答 ${stats.validCount}/${responses.length}件 (${stats.validPct}%)</span>
+            </div>
+            <h3 class="b07-q-result-title">${escapeHtml(stripQuestionRequirementSuffix(q.questionText))}</h3>
+            <div class="b07-opt-list">
+              ${sortedItems.map((it) => {
+                const isTop = stats.highlightTop && it.count === stats.maxCount;
+                const isZero = it.count === 0;
+                const rowCls = isTop ? " is-top" : isZero ? " is-zero" : "";
+                return `
+                  <div class="b07-opt-row${rowCls}">
+                    <div class="b07-opt-top-line">
+                      <span class="b07-opt-label-wrap">
+                        <span class="b07-opt-label">${escapeHtml(it.label)}</span>
+                        ${isTop ? `<span class="b07-opt-top-pill">${topTagLabel}</span>` : ""}
+                      </span>
+                      <span class="b07-opt-val b07-tnum">${it.count}件 (${it.pct}%)</span>
+                    </div>
+                    <div class="b07-opt-track" aria-hidden="true">
+                      <div class="b07-opt-fill" style="width:${it.pct}%;"></div>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </article>
+        `;
+      }).join("");
+    };
+
+    const renderVocSection = (survey, responses) => {
+      const vocPanel = document.getElementById("b07-voc-panel");
+      const gridEl = document.getElementById("b07-voc-grid");
+      if (!gridEl) return;
+
+      const { textQuestions, entries: allComments } = b07ExtractComments(survey, responses);
+      if (vocPanel) vocPanel.hidden = textQuestions.length === 0;
+      if (textQuestions.length === 0) {
+        gridEl.innerHTML = "";
+        return;
+      }
+
+      setText(
+        "b07-voc-heading",
+        textQuestions.length === 1
+          ? `お客様の声（Q${textQuestions[0].questionNo}・自由記述）`
+          : "お客様の声（自由記述）"
+      );
+      setText(
+        "b07-voc-sub",
+        `全${responses.length}件の回答のうち、${allComments.length}件の自由記述が寄せられています（店舗のみ閲覧可能）`
+      );
+
+      const highCount = allComments.filter(c => c.rating >= 4).length;
+      const lowCount = allComments.filter(c => c.rating <= 3).length;
+
+      const btnAll = document.getElementById("b07-voc-btn-all");
+      const btnHigh = document.getElementById("b07-voc-btn-high");
+      const btnLow = document.getElementById("b07-voc-btn-low");
+      if (btnAll) btnAll.innerHTML = `すべて <span class="b07-tnum">(${allComments.length})</span>`;
+      if (btnHigh) btnHigh.innerHTML = `★4〜5 <span class="b07-tnum">(${highCount})</span>`;
+      if (btnLow) btnLow.innerHTML = `${lowCount > 0 ? '<span class="b07-seg-alert-dot" aria-hidden="true"></span>' : ""}★1〜3 <span class="b07-tnum">(${lowCount})</span>`;
+
+      if (!["ALL", "HIGH", "LOW"].includes(b07VocFilter)) b07VocFilter = "ALL";
+      [[btnAll, "ALL"], [btnHigh, "HIGH"], [btnLow, "LOW"]].forEach(([btn, key]) => {
+        if (!btn) return;
+        const active = b07VocFilter === key;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+
+      const searchInput = document.getElementById("b07-voc-search-input");
+      const searchClear = document.getElementById("b07-voc-search-clear");
+      const sortSelect = document.getElementById("b07-voc-sort-select");
+      if (searchClear) searchClear.hidden = b07VocSearch.trim() === "";
+      if (searchInput) searchInput.disabled = allComments.length === 0;
+      if (sortSelect) {
+        sortSelect.disabled = allComments.length === 0;
+        sortSelect.value = b07VocSort;
+      }
+
+      const q = b07VocSearch.trim().toLowerCase();
+      const filtered = allComments.filter((c) => {
+        if (b07VocFilter === "HIGH" && c.rating < 4) return false;
+        if (b07VocFilter === "LOW" && c.rating > 3) return false;
+        if (q) {
+          const hay = [c.text, c.age, c.gender, c.municipality, ...c.ctxTags.map(t => `${t.prefix} ${t.label}`)].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (b07VocSort === "rating_desc") return (b.rating - a.rating) || (b.respondedTs - a.respondedTs);
+        if (b07VocSort === "rating_asc") return (a.rating - b.rating) || (b.respondedTs - a.respondedTs);
+        return b.respondedTs - a.respondedTs;
+      });
+
+      const isFiltered = b07VocFilter !== "ALL" || q !== "";
+      const statusBar = document.getElementById("b07-voc-status-bar");
+      if (statusBar) {
+        statusBar.hidden = !(isFiltered && allComments.length > 0);
+        if (!statusBar.hidden) {
+          setText("b07-voc-status-text", `絞り込み結果：${filtered.length}件 / 全${allComments.length}件`);
+        }
+      }
+
+      if (allComments.length === 0) {
+        gridEl.innerHTML = `
+          <div class="b07-voc-empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <p class="b07-voc-empty-title">まだ自由記述のコメントはありません</p>
+            <p class="b07-voc-empty-desc">お客様がアンケートで任意コメントを入力すると、ここに表示されます。</p>
+          </div>
+        `;
+        return;
+      }
+
+      if (filtered.length === 0) {
+        let title = "";
+        let desc = "";
+        let btnText = "すべてのコメントを表示";
+        if (q) {
+          title = `「${escapeHtml(b07VocSearch.trim())}」に一致するコメントはありません`;
+          desc = "別のキーワードで試すか、★評価の絞り込みを解除してご確認ください。";
+          btnText = "検索・絞り込みをリセット";
+        } else if (b07VocFilter === "LOW") {
+          title = "★1〜3のコメントはありません";
+          desc = "現在のコメントはすべて★4以上の高評価です。";
+        } else {
+          title = "★4〜5のコメントはまだありません";
+          desc = "すべてのコメントから改善のヒントを確認できます。";
+        }
+        gridEl.innerHTML = `
+          <div class="b07-voc-empty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <p class="b07-voc-empty-title">${title}</p>
+            <p class="b07-voc-empty-desc">${desc}</p>
+            <button type="button" class="b07-btn b07-btn-secondary b07-btn-sm" data-b07-voc-reset="true">${btnText}</button>
+          </div>
+        `;
+        return;
+      }
+
+      const showQNumTag = textQuestions.length > 1;
+      gridEl.innerHTML = filtered.map((c) => {
+        const isLow = c.rating <= 3;
+        const isLong = c.text.length > 96;
+        const isExpanded = b07ExpandedComments.has(c.commentKey);
+        return `
+          <article class="b07-comment-card${isLow ? " is-low-rating" : ""}">
+            <div class="b07-comment-head">
+              <span class="b07-comment-star-badge b07-tnum${isLow ? " is-low" : ""}">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>
+                ★${c.rating}
+              </span>
+              <span class="b07-comment-date b07-tnum">${escapeHtml(formatDateTime(c.respondedAt))}</span>
+            </div>
+            <div class="b07-comment-body-wrap">
+              <p class="b07-comment-body${isLong && !isExpanded ? " is-clamped" : ""}">${b07HighlightText(c.text, b07VocSearch.trim())}</p>
+              ${isLong ? `<button type="button" class="b07-comment-expand-btn" data-b07-expand="${escapeHtml(c.commentKey)}">${isExpanded ? "閉じる" : "続きを読む"}</button>` : ""}
+            </div>
+            ${(showQNumTag || c.ctxTags.length) ? `
+              <div class="b07-comment-tags">
+                ${showQNumTag ? `<span class="b07-ctx-tag"><span class="b07-ctx-tag-prefix">設問:</span>Q${c.questionNo}</span>` : ""}
+                ${c.ctxTags.map(t => `<span class="b07-ctx-tag${t.variant ? ` ${t.variant}` : ""}"><span class="b07-ctx-tag-prefix">${escapeHtml(t.prefix)}:</span>${b07HighlightText(t.label, b07VocSearch.trim())}</span>`).join("")}
+              </div>
+            ` : ""}
+            <div class="b07-comment-footer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              <span>${escapeHtml([c.age === "未回答" ? "年代未回答" : c.age, c.gender === "未回答" ? "性別未回答" : c.gender, c.municipality === "未回答" ? "地域未回答" : c.municipality].join("・"))}</span>
+            </div>
+          </article>
+        `;
+      }).join("");
+    };
+
+    const renderCrossTable = (responses, announceSort = false) => {
+      const axis = b07CrossAxis;
+      const ratings = responses.map(r => Number(r.rating)).filter(Number.isFinite);
+      const overallAvg = b07SafeAvg(ratings);
+      const overallPosPct = b07SafePct(ratings.filter(v => v >= 4).length, ratings.length);
+
+      const crossTabs = document.getElementById("b07-cross-tabs");
+      const crossPanel = document.getElementById("b07-cross-panel");
+      if (crossTabs) {
+        syncTabSelection(crossTabs, "[data-b07-axis]", (btn) => btn.getAttribute("data-b07-axis") === axis, crossPanel);
+        crossTabs.querySelectorAll("[data-b07-axis]").forEach((btn) => {
+          btn.classList.toggle("is-active", btn.getAttribute("data-b07-axis") === axis);
+        });
+      }
+
+      const axisLabel = B07_AXIS_LABELS[axis] || "属性";
+      setText("b07-cross-col-label", axisLabel);
+      setText("b07-cross-caption", `${axisLabel}別の回答数・構成比・平均満足度・高評価率`);
+      setText("b07-cross-baseline-pill", `全体平均 ★${overallAvg != null ? overallAvg.toFixed(1) : "—"}・n=${responses.length}`);
+
+      const thead = document.getElementById("b07-cross-thead");
+      if (thead) {
+        thead.querySelectorAll("th[data-b07-th-key]").forEach((th) => {
+          const key = th.getAttribute("data-b07-th-key");
+          if (key === b07CrossSortKey) {
+            th.setAttribute("aria-sort", b07CrossSortDir === "asc" ? "ascending" : "descending");
+          } else {
+            th.removeAttribute("aria-sort");
+          }
+        });
+      }
+
+      const rawRows = b07ComputeCrossRows(responses, axis, overallAvg);
+      const rows = b07SortCrossRows(rawRows, axis, b07CrossSortKey, b07CrossSortDir);
+      const maxCount = rows.length ? Math.max(...rows.map(r => r.count)) : 0;
+      const hasLowSample = rows.some(r => r.count <= 2);
+
+      const formatDelta = d => (d > 0 ? `+${d.toFixed(1)}` : d < 0 ? d.toFixed(1) : "±0.0");
+      const deltaClass = d => (d >= 0.2 ? "is-pos" : d <= -0.2 ? "is-neg" : "is-flat");
+
+      const tbody = document.getElementById("b07-cross-tbody");
+      if (tbody) {
+        tbody.innerHTML = rows.map((r) => {
+          const isLow = r.count <= 2;
+          const isMax = r.count === maxCount && rows.filter(x => x.count === maxCount).length === 1;
+          const hlCls = !isLow && r.delta >= 0.3 ? " is-highlight-pos" : (!isLow && r.delta <= -0.3 ? " is-highlight-neg" : "");
+          const rowCls = ((isLow ? "is-low-sample" : "") + hlCls).trim();
+          return `
+            <tr${rowCls ? ` class="${rowCls}"` : ""}>
+              <th scope="row">
+                <span class="b07-cross-attr-name">${escapeHtml(r.label)}</span>
+                ${isLow ? '<span class="b07-low-sample-chip" title="回答数が2件以下のため参考値です">参考</span>' : ""}
+              </th>
+              <td class="is-num b07-tnum">${r.count}<span class="b07-cell-unit">件</span></td>
+              <td class="is-num b07-tnum">
+                <span class="b07-ratio-cell">
+                  <span>${r.pct}%</span>
+                  <span class="b07-mini-track" aria-hidden="true"><span class="b07-mini-fill${isMax ? " is-max" : ""}" style="width:${r.pct}%;"></span></span>
+                </span>
+              </td>
+              <td class="is-num b07-tnum">
+                <span class="b07-avg-cell">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>
+                  <span class="b07-avg-score-num">${r.avg != null ? r.avg.toFixed(1) : "—"}</span>
+                  <span class="b07-cell-unit">/ 5.0</span>
+                  <span class="b07-delta-badge ${deltaClass(r.delta)}">${formatDelta(r.delta)}</span>
+                </span>
+              </td>
+              <td class="is-num b07-tnum" title="${r.posCount} / ${r.count} 件が高評価">${r.posPct}%</td>
+            </tr>
+          `;
+        }).join("");
+      }
+
+      const tfoot = document.getElementById("b07-cross-tfoot");
+      if (tfoot) {
+        tfoot.innerHTML = `
+          <tr>
+            <th scope="row">全体平均（基準）</th>
+            <td class="is-num b07-tnum">${responses.length}<span class="b07-cell-unit">件</span></td>
+            <td class="is-num b07-tnum">100%</td>
+            <td class="is-num b07-tnum">
+              <span class="b07-avg-cell">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>
+                <span>${overallAvg != null ? overallAvg.toFixed(1) : "—"}</span>
+                <span class="b07-cell-unit">/ 5.0</span>
+                <span class="b07-delta-badge is-flat">基準</span>
+              </span>
+            </td>
+            <td class="is-num b07-tnum">${overallPosPct}%</td>
+          </tr>
+        `;
+      }
+
+      const mobileCards = document.getElementById("b07-cross-mobile-cards");
+      if (mobileCards) {
+        mobileCards.innerHTML = rows.map((r) => {
+          const isLow = r.count <= 2;
+          return `
+            <div class="b07-cross-m-card${isLow ? " is-low-sample" : ""}">
+              <div class="b07-cross-m-top">
+                <span>
+                  <strong class="b07-cross-attr-name">${escapeHtml(r.label)}</strong>
+                  ${isLow ? '<span class="b07-low-sample-chip">参考</span>' : ""}
+                </span>
+                <span class="b07-avg-cell b07-tnum">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${B07_STAR_SVG_PATH}"/></svg>
+                  <span class="b07-avg-score-num">${r.avg != null ? r.avg.toFixed(1) : "—"}</span>
+                  <span class="b07-delta-badge ${deltaClass(r.delta)}">${formatDelta(r.delta)}</span>
+                </span>
+              </div>
+              <div class="b07-cross-m-bar" aria-hidden="true"><div class="b07-mini-fill" style="width:${r.pct}%;"></div></div>
+              <div class="b07-cross-m-bottom b07-tnum">
+                <span>回答 ${r.count}件（${r.pct}%）</span>
+                <span>高評価率 ${r.posPct}%</span>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      const footnote = document.getElementById("b07-cross-footnote");
+      if (footnote) footnote.hidden = !hasLowSample;
+
+      if (announceSort) {
+        const keyNames = { label: axisLabel, count: "回答数", avg: "平均満足度", pos: "高評価率", default: "デフォルト" };
+        const dirText = b07CrossSortDir === "asc" ? "昇順" : "降順";
+        setText("b07-cross-sort-status", `${keyNames[b07CrossSortKey] || ""}の${dirText}に並び替えました（${rows.length}行）`);
+      }
+    };
+
     const renderDashboard = (surveyId) => {
-      const survey = SurveyRepository.getSurveyById(surveyId) || SurveyRepository.getSurveys()[0];
+      const reportable = getReportableSurveys();
+      const survey = reportable.find(s => s.id === surveyId) || reportable[0];
       if (!survey) return;
       b07SelectedSurveyId = survey.id;
+      hideMoreMenu();
+
+      const responses = Array.isArray(survey.responses) ? survey.responses : [];
+      const count = responses.length;
+      const hasAnalytics = count > 0 && survey.surveyStatus !== "DRAFT";
+      const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
 
       const badge = statusBadgeMeta(survey.surveyStatus);
       const badgeEl = document.getElementById("b07-status-badge");
+      const statusTextEl = document.getElementById("b07-status-text");
       if (badgeEl) {
-        badgeEl.className = `badge-status ${badge.cls}`;
-        badgeEl.textContent = badge.label;
+        const cls = survey.surveyStatus === "OPEN" ? "is-open" : (survey.surveyStatus === "CLOSED" ? "is-closed" : "is-draft");
+        badgeEl.className = `b07-status-badge ${cls}`;
+        if (statusTextEl) statusTextEl.textContent = badge.label;
+        else badgeEl.textContent = badge.label;
+      }
+
+      const csvBtn = document.getElementById("b07-export-csv-btn");
+      const printBtn = document.getElementById("b07-print-report-btn");
+      if (csvBtn) {
+        csvBtn.disabled = !hasAnalytics;
+        csvBtn.title = hasAnalytics ? "集計データをCSVでダウンロード" : "回答が1件以上あると出力できます";
+      }
+      if (printBtn) {
+        printBtn.disabled = !hasAnalytics;
+        printBtn.title = hasAnalytics ? "集計レポートを印刷・PDF保存" : "回答が1件以上あると出力できます";
       }
 
       const qrLink = document.getElementById("b07-link-qr");
+      const moreWrap = document.getElementById("b07-more-wrap");
       const closeBtn = document.getElementById("b07-close-survey-btn");
       if (qrLink) {
         qrLink.href = surveyUrl("b06", { id: survey.id });
         qrLink.hidden = survey.surveyStatus === "DRAFT";
+        qrLink.classList.toggle("is-disabled", survey.surveyStatus === "CLOSED");
+        qrLink.classList.toggle("b07-btn-primary", survey.surveyStatus === "OPEN" && count === 0);
+        qrLink.classList.toggle("b07-btn-secondary", !(survey.surveyStatus === "OPEN" && count === 0));
       }
+      const isOpenSurvey = survey.surveyStatus === "OPEN";
+      if (moreWrap) moreWrap.hidden = !isOpenSurvey;
       if (closeBtn) {
-        closeBtn.hidden = survey.surveyStatus !== "OPEN";
+        closeBtn.hidden = !isOpenSurvey;
         closeBtn.onclick = () => {
+          hideMoreMenu();
+          const couponImpactHtml = coupon
+            ? `「${escapeHtml(coupon.discountValue)}」の新規配布は停止されます。すでに回答者へ配布済みのクーポンは、有効期限内であれば引き続き利用できます。`
+            : "お礼クーポンは未設定です（配布済みクーポンへの影響はありません）。";
           openConfirmDialog({
             id: "b07-close-dialog",
+            dialogClass: "b04-confirm-dialog b07-close-confirm-dialog",
             title: "アンケートの回答受付を終了しますか？",
-            subtitle: `${survey.storeName} / ${survey.title}`,
-            desc: "受付終了（CLOSED）にすると、店頭のQRコードから新規の回答を受け付けなくなります。",
+            subtitle: `${survey.storeName} ／ ${survey.title}`,
+            detailHtml: `
+              <div class="b07-close-impact-box">
+                <p class="b07-close-impact-title">受付終了による影響</p>
+                <ul class="b07-close-impact-list">
+                  <li><strong>終了後の再開・再公開はできません。</strong>管理一覧を含め元に戻せないため、再実施する場合は新しいアンケートを作成してください。</li>
+                  <li><strong>既存のQRコード：</strong>読み取っても「回答受付は終了しました」と表示され、新しい回答は受け付けなくなります。</li>
+                  <li><strong>お礼クーポン：</strong>${couponImpactHtml}</li>
+                </ul>
+              </div>
+            `,
+            desc: "これまでに集まった集計結果の閲覧やCSV出力・印刷は、受付終了後も引き続き行えます。",
+            cancelClass: "b04-btn b04-btn-secondary b04-btn-sm",
             confirmLabel: "受付を終了する",
-            confirmClass: "btn-secondary btn-danger-outline",
+            confirmClass: "b04-btn b04-btn-ghost-danger b04-btn-sm",
             onConfirm: () => {
               const res = SurveyRepository.closeSurvey(survey.id);
               if (res?.success) showToast("アンケートの受付を終了しました");
@@ -2765,44 +3653,55 @@ window.MachirikuSurveyPages = (function () {
         };
       }
 
-      setText("b07-period-note", `${survey.storeName} ／ ${formatPeriodText(survey)}`);
+      const periodText = formatPeriodText(survey).replace(/^受付期間:\s*/, "");
+      const latestAt = count > 0
+        ? responses.slice().sort((a, b) => (Date.parse(b.respondedAt || "") || 0) - (Date.parse(a.respondedAt || "") || 0))[0]?.respondedAt
+        : null;
 
-      const responses = survey.responses || [];
-      const count = responses.length;
-      const avg = count > 0
-        ? (responses.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / count).toFixed(1)
-        : "—";
-      const posCount = responses.filter(r => Number(r.rating) >= 4).length;
-      const posRate = count > 0 ? `${Math.round((posCount / count) * 100)}%` : "—";
-
-      setText("b07-kpi-count", count);
-      setText("b07-kpi-store", survey.storeName);
-      setText("b07-kpi-avg", avg);
-      setText("b07-kpi-positive", posRate);
-      setText("b07-kpi-positive-sub", count > 0 ? `${posCount} / ${count} 件が高評価` : "回答が集まると表示されます");
-
-      const coupon = SurveyRepository.getCouponById(survey.rewardCouponId);
-      if (coupon) {
-        const rate = coupon.issuedCount > 0 ? `${Math.round((coupon.usedCount / coupon.issuedCount) * 100)}%` : "0%";
-        setText("b07-kpi-coupon", rate);
-        setText("b07-kpi-coupon-sub", `${coupon.discountValue}｜利用 ${coupon.usedCount} / 配布 ${coupon.issuedCount} 枚`);
-      } else {
-        setText("b07-kpi-coupon", "未設定");
-        setText("b07-kpi-coupon-sub", "お礼クーポンなし");
+      const metaRow = document.getElementById("b07-period-note");
+      if (metaRow) {
+        metaRow.innerHTML = `
+          <span class="b07-meta-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            ${escapeHtml(survey.storeName)}
+          </span>
+          <span class="b07-meta-chip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            ${escapeHtml(periodText)}
+          </span>
+          ${latestAt ? `
+            <span class="b07-meta-chip">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              最終回答：${escapeHtml(formatDateTime(latestAt))}
+            </span>
+          ` : ""}
+        `;
       }
+
+      setText("b07-print-title", `${survey.title}｜集計レポート`);
+      setText("b07-print-meta", `${survey.storeName} ／ ${badge.label} ／ ${periodText} ／ 出力：${formatDateTime(new Date().toISOString())}`);
 
       const zeroEl = document.getElementById("b07-zero-responses");
       const chartsEl = document.getElementById("b07-charts-area");
-      if (count === 0) {
-        zeroEl.hidden = false;
-        chartsEl.hidden = true;
+      if (!hasAnalytics) {
+        if (zeroEl) zeroEl.hidden = false;
+        if (chartsEl) chartsEl.hidden = true;
         const zeroQr = document.getElementById("b07-zero-qr-link");
         const zeroAns = document.getElementById("b07-zero-answer-link");
-        if (zeroQr) {
-          zeroQr.href = survey.surveyStatus === "DRAFT"
-            ? surveyUrl("s24", { id: survey.id })
-            : surveyUrl("b06", { id: survey.id });
-          zeroQr.textContent = survey.surveyStatus === "DRAFT" ? "公開前プレビューを開く" : "店内掲示用QRを開く";
+        if (survey.surveyStatus === "CLOSED") {
+          setText("b07-zero-title", "回答がないまま受付を終了しました");
+          setText("b07-zero-desc", "このアンケートには回答が登録されていません。管理一覧から別のアンケートを確認できます。");
+          if (zeroQr) {
+            zeroQr.href = surveyUrl("b04");
+            zeroQr.textContent = "管理一覧へ戻る";
+          }
+        } else {
+          setText("b07-zero-title", "まだ回答が届いていません");
+          setText("b07-zero-desc", "テーブルやレジ横にQRコードを掲示すると、お客様の回答がリアルタイムに集計されます。");
+          if (zeroQr) {
+            zeroQr.href = surveyUrl("b06", { id: survey.id });
+            zeroQr.textContent = "店内掲示用QRを開く";
+          }
         }
         if (zeroAns) {
           zeroAns.hidden = survey.surveyStatus !== "OPEN";
@@ -2811,177 +3710,348 @@ window.MachirikuSurveyPages = (function () {
         return;
       }
 
-      zeroEl.hidden = true;
-      chartsEl.hidden = false;
+      if (zeroEl) zeroEl.hidden = true;
+      if (chartsEl) chartsEl.hidden = false;
 
-      // 1. 5段階満足度分布
-      const distEl = document.getElementById("b07-rating-dist");
-      if (distEl) {
-        distEl.innerHTML = [5, 4, 3, 2, 1].map((star) => {
-          const c = responses.filter(r => Number(r.rating) === star).length;
-          const pct = Math.round((c / count) * 100);
-          return `
-            <div class="b07-dist-row">
-              <span class="b07-dist-label">★${star} ${STAR_LABELS[star]}</span>
-              <div class="b07-dist-track"><div class="b07-dist-fill" style="width:${pct}%;"></div></div>
-              <span class="b07-dist-count">${c}件 (${pct}%)</span>
-            </div>
-          `;
-        }).join("");
-      }
+      // L1: Executive Insight Banner
+      const ratings = responses.map(r => Number(r.rating)).filter(Number.isFinite);
+      const avg = b07SafeAvg(ratings);
+      const posCount = ratings.filter(v => v >= 4).length;
+      const posPct = b07SafePct(posCount, ratings.length);
+      const { entries: allComments } = b07ExtractComments(survey, responses);
+      const lowCommentsCount = allComments.filter(c => c.rating <= 3).length;
+      const levelText = avg == null ? "集計中" : (avg >= 4.2 ? "高水準" : (avg >= 3.5 ? "おおむね良好" : "改善の余地あり"));
 
-      // 2. 属性構成チップ
-      const demoEl = document.getElementById("b07-demo-summary");
-      if (demoEl) {
-        const renderChips = (title, rows) => `
-          <div>
-            <div class="b07-demo-group-title">${escapeHtml(title)}</div>
-            <div class="b07-demo-chips">
-              ${rows.map(row => `<span class="qual-badge">${escapeHtml(row.label)}: ${row.count}件（${row.share}%）</span>`).join("")}
-            </div>
-          </div>
-        `;
-        demoEl.innerHTML =
-          renderChips("年代構成", buildCrossRows(responses, "age")) +
-          renderChips("性別構成", buildCrossRows(responses, "gender")) +
-          renderChips("居住市区町村", buildCrossRows(responses, "municipality"));
-      }
+      const singleQs = (survey.questions || []).filter(q => q.answerKind === "SINGLE");
+      const singleStats = singleQs.map(q => ({ q, stats: b07ComputeChoiceStats(q, responses) }));
+      const allChoicesTied = singleStats.length > 0 && singleStats.every(({ stats }) =>
+        stats.validCount === 0 || stats.isAllTied || stats.topItems.length > 2
+      );
+      const formatTopSummary = (entry) => {
+        if (!entry) return null;
+        const { stats } = entry;
+        if (stats.validCount === 0 || stats.maxCount === 0 || stats.isAllTied || stats.topItems.length > 2) {
+          return null;
+        }
+        if (stats.topItems.length === 2) {
+          return `${stats.topItems[0].label}・${stats.topItems[1].label}（各${stats.topItems[0].pct}%）`;
+        }
+        return `${stats.topItems[0].label}（${stats.topItems[0].pct}%）`;
+      };
+      const strengthEntry = singleStats.find(({ q }) => /満足|良かった|強み/.test(q.questionText || "")) || singleStats[0] || null;
+      const demandEntry = singleStats.find(({ q }) => q !== strengthEntry?.q && /嬉しい|要望|改善|期待|増やしてほしい|充実/.test(q.questionText || ""))
+        || (singleStats.length > 1 ? singleStats[singleStats.length - 1] : null);
+      const strengthText = formatTopSummary(strengthEntry);
+      const demandText = formatTopSummary(demandEntry);
 
-      // 3. 設問別集計
-      const qResultsEl = document.getElementById("b07-questions-results");
-      if (qResultsEl) {
-        if (!survey.questions?.length) {
-          qResultsEl.innerHTML = '<p class="sample-note">独自設問は設定されていません（Q1 総合満足度のみ）。</p>';
-        } else {
-          qResultsEl.innerHTML = survey.questions.map((q) => {
-            if (q.answerKind === "SINGLE") {
-              const qAnswers = responses
-                .map(r => (r.answers || []).find(a => a.questionId === q.id && a.optionId))
-                .filter(Boolean);
-              const answeredTotal = qAnswers.length;
-              const knownOptionIds = new Set((q.options || []).map(o => o.id));
-              const deletedOptionCount = qAnswers.filter(a => !knownOptionIds.has(a.optionId)).length;
-              const optionRows = (q.options || []).map((opt) => ({
-                label: opt.optionText,
-                count: qAnswers.filter(a => a.optionId === opt.id).length
-              }));
-              if (deletedOptionCount > 0) {
-                optionRows.push({
-                  label: "その他の選択肢（削除済み）",
-                  count: deletedOptionCount
-                });
-              }
-              return `
-                <div class="b07-q-result-card">
-                  <div class="b07-q-result-head">
-                    <div class="b07-q-result-title">Q${q.questionNo}. ${escapeHtml(q.questionText)}</div>
-                    <span class="qual-badge">単一選択式・有効回答 ${answeredTotal} 件</span>
-                  </div>
-                  <div class="b07-dist-list">
-                    ${optionRows.map((row) => {
-                      const pct = answeredTotal > 0 ? Math.round((row.count / answeredTotal) * 100) : 0;
-                      return `
-                        <div class="b07-dist-row b07-dist-row-option">
-                          <span class="b07-dist-label">${escapeHtml(row.label)}</span>
-                          <div class="b07-dist-track"><div class="b07-dist-fill" style="width:${pct}%;"></div></div>
-                          <span class="b07-dist-count">${row.count}件 (${pct}%)</span>
-                        </div>
-                      `;
-                    }).join("")}
-                  </div>
-                </div>
-              `;
-            }
+      const isLowConf = count < 10;
+      const isCompactBanner = isLowConf || allChoicesTied;
+      const bannerEl = document.getElementById("b07-insight-banner");
+      const insightLines = document.getElementById("b07-insight-lines");
+      const insightRight = document.getElementById("b07-insight-right");
+      if (bannerEl) bannerEl.classList.toggle("is-compact", isCompactBanner);
 
-            const textEntries = responses
-              .map((r) => {
-                const ans = (r.answers || []).find(
-                  a => a.questionId === q.id && typeof a.textAnswer === "string" && a.textAnswer.trim().length > 0
-                );
-                return ans ? { response: r, text: ans.textAnswer.trim() } : null;
-              })
-              .filter(Boolean);
-
-            return `
-              <div class="b07-q-result-card">
-                <div class="b07-q-result-head">
-                  <div class="b07-q-result-title">Q${q.questionNo}. ${escapeHtml(q.questionText)}</div>
-                  <span class="qual-badge">自由記述・${textEntries.length} 件</span>
-                </div>
-                ${textEntries.length ? textEntries.map(({ response, text }) => {
-                  const meta = [
-                    response.ageGroupSnapshot || "年代未設定",
-                    response.genderSnapshot || "性別未回答",
-                    response.municipalitySnapshot || "市区町村未設定"
-                  ].join(" / ");
-                  return `
-                    <div class="quote-bubble">
-                      <div class="quote-meta">
-                        <span class="response-score">満足度 ★${Number(response.rating)}</span>
-                        <span>${escapeHtml(meta)} ・ ${escapeHtml(formatDateTime(response.respondedAt))}</span>
-                      </div>
-                      <p class="b07-free-text-body">${escapeHtml(text)}</p>
-                    </div>
-                  `;
-                }).join("") : '<p class="sample-note">この設問への自由記述コメントはまだありません。</p>'}
+      if (insightLines && insightRight) {
+        if (isCompactBanner) {
+          const alertBtnHtml = lowCommentsCount > 0
+            ? `<button type="button" class="b07-insight-alert-btn b07-tnum" data-b07-jump-low="true">要確認コメント ${lowCommentsCount}件 →</button>`
+            : "";
+          if (isLowConf) {
+            const tagLabel = isOpenSurvey ? "集計初期" : "受付終了";
+            const tagCls = isOpenSurvey ? "is-early" : "is-action";
+            const msgText = isOpenSurvey
+              ? `現在 ${count}件 — 傾向把握に向けて店頭QRで回答を集めましょう`
+              : `受付終了済み（全 ${count}件）— 下の各設問から回答内訳を確認できます`;
+            insightLines.innerHTML = `
+              <div class="b07-insight-row">
+                <span class="b07-insight-tag ${tagCls}">${tagLabel}</span>
+                <span class="b07-insight-strong b07-tnum">${msgText}</span>
+                ${alertBtnHtml}
               </div>
             `;
-          }).join("");
+            insightRight.innerHTML = isOpenSurvey
+              ? `<a class="b07-sample-hint-link" href="${escapeHtml(surveyUrl("b06", { id: survey.id }))}">店頭QRで回答を増やす →</a>`
+              : "";
+          } else {
+            const msgText = isOpenSurvey
+              ? `現在 ${count}件 — 選択肢の回答が分散しており明確な偏りはまだ出ていません。店頭QRで引き続き回答を集めましょう`
+              : `受付終了済み（全 ${count}件）— 各選択肢への回答が分散しています`;
+            insightLines.innerHTML = `
+              <div class="b07-insight-row">
+                <span class="b07-insight-tag is-early">傾向集計中</span>
+                <span class="b07-insight-strong b07-tnum">${msgText}</span>
+                ${alertBtnHtml}
+              </div>
+            `;
+            insightRight.innerHTML = isOpenSurvey
+              ? `<a class="b07-sample-hint-link" href="${escapeHtml(surveyUrl("b06", { id: survey.id }))}">店頭QRで回答を増やす →</a>`
+              : "";
+          }
+        } else {
+          const hintParts = [];
+          if (strengthText) hintParts.push(`支持されている点：<strong>${escapeHtml(strengthText)}</strong>`);
+          if (demandText) hintParts.push(`改善・要望トップ：<strong>${escapeHtml(demandText)}</strong>`);
+          insightLines.innerHTML = `
+            <div class="b07-insight-row">
+              <span class="b07-insight-tag">現在の評価</span>
+              <span class="b07-insight-strong b07-tnum">${levelText}（平均 ★${avg != null ? avg.toFixed(1) : "—"}・高評価率 ${posPct}%）</span>
+              ${lowCommentsCount > 0 ? `<button type="button" class="b07-insight-alert-btn b07-tnum" data-b07-jump-low="true">要確認コメント ${lowCommentsCount}件 →</button>` : ""}
+            </div>
+            ${hintParts.length ? `
+              <div class="b07-insight-row">
+                <span class="b07-insight-tag is-action">次のヒント</span>
+                <span class="b07-insight-sub">${hintParts.join(" ／ ")}</span>
+              </div>
+            ` : ""}
+          `;
+          insightRight.innerHTML = `<span class="b07-baseline-pill b07-tnum">${isOpenSurvey ? `回答 ${count}件・傾向分析可能` : `受付終了・全 ${count}件`}</span>`;
         }
       }
 
-      // 4. 属性別クロス集計テーブル
-      const renderCrossTable = () => {
-        const axisMeta = {
-          age: { col: "年代", caption: "年代別の来店アンケート回答数・平均満足度・構成比" },
-          gender: { col: "性別", caption: "性別別の来店アンケート回答数・平均満足度・構成比" },
-          municipality: { col: "居住市区町村", caption: "居住市区町村別の来店アンケート回答数・平均満足度・構成比" }
-        }[b07CrossAxis] || { col: "属性", caption: "属性別クロス集計" };
+      // L1: 4 KPI Cards (reference-value note unified to #b07-kpi-confidence-note only)
+      ["b07-kpi-card-count", "b07-kpi-card-pos"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.dataset.confidence = isLowConf ? "low" : "normal";
+      });
+      const confNote = document.getElementById("b07-kpi-confidence-note");
+      if (confNote) confNote.hidden = !isLowConf;
 
-        setText("b07-cross-col-label", axisMeta.col);
-        setText("b07-cross-caption", axisMeta.caption);
+      setText("b07-kpi-count", count);
+      const targetN = 30;
+      const countBar = document.getElementById("b07-kpi-count-bar");
+      if (countBar) countBar.style.width = `${Math.min(100, Math.round((count / targetN) * 100))}%`;
+      setText("b07-kpi-store", count < targetN ? `傾向把握の目安（${targetN}件）まであと ${targetN - count}件` : `傾向把握の目安（${targetN}件）を達成`);
 
-        const rows = buildCrossRows(responses, b07CrossAxis);
-        const tbody = document.getElementById("b07-cross-tbody");
-        if (!tbody) return;
-        tbody.innerHTML = rows.map(row => `
-          <tr>
-            <th scope="row">${escapeHtml(row.label)}</th>
-            <td>${row.count} 件</td>
-            <td>${row.share}%</td>
-            <td><strong>${row.avg}</strong> / 5.0</td>
-            <td>${row.posRate}%</td>
-          </tr>
-        `).join("");
+      setText("b07-kpi-avg", avg != null ? avg.toFixed(1) : "—");
+      const kpiStars = document.getElementById("b07-kpi-star-meter");
+      if (kpiStars) kpiStars.innerHTML = b07RenderStarMeterHtml(avg);
+      const star5 = ratings.filter(v => v === 5).length;
+      const star4 = ratings.filter(v => v === 4).length;
+      setText("b07-kpi-avg-sub", `★5が${star5}件・★4が${star4}件`);
+
+      setText("b07-kpi-positive", String(posPct));
+      const posUnit = document.getElementById("b07-kpi-positive-unit");
+      if (posUnit) posUnit.hidden = false;
+      const posRing = document.getElementById("b07-kpi-pos-ring");
+      if (posRing?.style?.setProperty) posRing.style.setProperty("--pct", String(posPct));
+      setText("b07-kpi-positive-sub", `${posCount} / ${ratings.length} 件が高評価`);
+
+      const couponUnit = document.getElementById("b07-kpi-coupon-unit");
+      const couponViz = document.getElementById("b07-kpi-coupon-viz");
+      if (coupon && coupon.issuedCount > 0) {
+        const cPct = b07SafePct(coupon.usedCount, coupon.issuedCount);
+        setText("b07-kpi-coupon", String(cPct));
+        if (couponUnit) couponUnit.hidden = false;
+        if (couponViz) {
+          couponViz.innerHTML = coupon.issuedCount <= 10
+            ? `<div class="b07-kpi-seg-bar">${Array.from({ length: coupon.issuedCount }, (_, idx) => `<span class="b07-kpi-seg-unit${idx < coupon.usedCount ? " is-filled" : ""}"></span>`).join("")}</div>`
+            : `<div class="b07-kpi-bar-track"><div class="b07-kpi-bar-fill" style="width:${cPct}%;"></div></div>`;
+        }
+        setText("b07-kpi-coupon-sub", `${coupon.discountValue}（利用 ${coupon.usedCount}枚 / 配布 ${coupon.issuedCount}枚）`);
+      } else {
+        setText("b07-kpi-coupon", "—");
+        if (couponUnit) couponUnit.hidden = true;
+        if (couponViz) couponViz.innerHTML = "";
+        setText("b07-kpi-coupon-sub", coupon ? `${coupon.discountValue}（まだ配布実績がありません）` : "お礼クーポン未設定");
+      }
+
+      // L2 & L3 panels
+      renderQ1Panel(responses);
+      renderDemographics(responses);
+      renderChoiceQuestions(survey, responses);
+      renderVocSection(survey, responses);
+      renderCrossTable(responses, false);
+    };
+
+    // Bind static interactive controls once (all handlers read fresh active survey)
+    const sectionEl = document.getElementById("b07-section");
+    if (sectionEl && sectionEl.dataset.b07Bound !== "true") {
+      sectionEl.dataset.b07Bound = "true";
+
+      const moreBtn = document.getElementById("b07-more-btn");
+      const moreMenu = document.getElementById("b07-more-menu");
+      if (moreBtn && moreMenu) {
+        moreMenu.addEventListener("toggle", (e) => {
+          const isOpen = e.newState === "open";
+          moreBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          if (isOpen) positionMoreMenuFallback(moreBtn, moreMenu);
+        });
+        if (!supportsNativePopover()) {
+          moreBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const willOpen = !moreMenu.classList.contains("is-fallback-open");
+            moreMenu.classList.toggle("is-fallback-open", willOpen);
+            moreBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+            if (willOpen) positionMoreMenuFallback(moreBtn, moreMenu);
+          });
+          document.addEventListener?.("click", (e) => {
+            if (!moreMenu.classList.contains("is-fallback-open")) return;
+            if (e.target && typeof e.target.closest === "function" && (e.target.closest("#b07-more-menu") || e.target.closest("#b07-more-btn"))) {
+              return;
+            }
+            hideMoreMenu();
+          });
+          document.addEventListener?.("keydown", (e) => {
+            if (e.key === "Escape" && moreMenu.classList.contains("is-fallback-open")) {
+              hideMoreMenu();
+              moreBtn.focus();
+            }
+          });
+        }
+      }
+
+      document.getElementById("b07-export-csv-btn")?.addEventListener("click", () => {
+        const s = getActiveSurvey();
+        if (s) b07ExportCsv(s);
+      });
+
+      document.getElementById("b07-print-report-btn")?.addEventListener("click", () => {
+        window.print?.();
+      });
+
+      document.getElementById("b07-insight-lines")?.addEventListener("click", (e) => {
+        if (e.target.closest("[data-b07-jump-low]")) {
+          const s = getActiveSurvey();
+          if (!s) return;
+          b07VocFilter = "LOW";
+          renderVocSection(s, s.responses || []);
+          pulseVocPanel();
+        }
+      });
+
+      document.getElementById("b07-choice-sort-group")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-b07-choice-sort]");
+        if (!btn) return;
+        const s = getActiveSurvey();
+        if (!s) return;
+        b07ChoiceSort = btn.getAttribute("data-b07-choice-sort") || "count";
+        renderChoiceQuestions(s, s.responses || []);
+      });
+
+      document.getElementById("b07-voc-star-filters")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-b07-voc-filter]");
+        if (!btn) return;
+        const s = getActiveSurvey();
+        if (!s) return;
+        b07VocFilter = btn.getAttribute("data-b07-voc-filter") || "ALL";
+        renderVocSection(s, s.responses || []);
+      });
+
+      const resetVocFilters = () => {
+        const s = getActiveSurvey();
+        if (!s) return;
+        b07VocFilter = "ALL";
+        b07VocSearch = "";
+        const inp = document.getElementById("b07-voc-search-input");
+        if (inp) inp.value = "";
+        renderVocSection(s, s.responses || []);
       };
+
+      document.getElementById("b07-voc-status-reset")?.addEventListener("click", resetVocFilters);
+
+      let vocSearchTimer = null;
+      document.getElementById("b07-voc-search-input")?.addEventListener("input", (e) => {
+        const val = e.target.value;
+        clearTimeout(vocSearchTimer);
+        vocSearchTimer = setTimeout(() => {
+          b07VocSearch = val;
+          const s = getActiveSurvey();
+          if (s) renderVocSection(s, s.responses || []);
+        }, 120);
+      });
+
+      document.getElementById("b07-voc-search-clear")?.addEventListener("click", () => {
+        b07VocSearch = "";
+        const inp = document.getElementById("b07-voc-search-input");
+        if (inp) {
+          inp.value = "";
+          inp.focus();
+        }
+        const s = getActiveSurvey();
+        if (s) renderVocSection(s, s.responses || []);
+      });
+
+      document.getElementById("b07-voc-sort-select")?.addEventListener("change", (e) => {
+        b07VocSort = e.target.value || "newest";
+        const s = getActiveSurvey();
+        if (s) renderVocSection(s, s.responses || []);
+      });
+
+      document.getElementById("b07-voc-grid")?.addEventListener("click", (e) => {
+        if (e.target.closest("[data-b07-voc-reset]")) {
+          resetVocFilters();
+          return;
+        }
+        const expBtn = e.target.closest("[data-b07-expand]");
+        if (expBtn) {
+          const cid = expBtn.getAttribute("data-b07-expand");
+          if (b07ExpandedComments.has(cid)) b07ExpandedComments.delete(cid);
+          else b07ExpandedComments.add(cid);
+          const s = getActiveSurvey();
+          if (s) renderVocSection(s, s.responses || []);
+        }
+      });
 
       const crossTabs = document.getElementById("b07-cross-tabs");
-      const crossPanel = document.getElementById("b07-cross-panel");
       const activateCrossTab = (btn) => {
-        if (!btn || !crossTabs) return;
+        if (!btn) return;
+        const s = getActiveSurvey();
+        if (!s) return;
         b07CrossAxis = btn.getAttribute("data-b07-axis") || "age";
-        syncTabSelection(crossTabs, "[data-b07-axis]", (b) => b === btn, crossPanel);
-        renderCrossTable();
+        b07CrossSortKey = "default";
+        const mSort = document.getElementById("b07-cross-mobile-sort");
+        if (mSort) mSort.value = "default";
+        renderCrossTable(s.responses || [], false);
       };
       if (crossTabs) {
-        syncTabSelection(
-          crossTabs,
-          "[data-b07-axis]",
-          (btn) => btn.getAttribute("data-b07-axis") === b07CrossAxis,
-          crossPanel
-        );
-        crossTabs.onclick = (e) => {
+        crossTabs.addEventListener("click", (e) => {
           const btn = e.target.closest("[data-b07-axis]");
           if (btn) activateCrossTab(btn);
-        };
+        });
         bindTablistKeyboard(crossTabs, "[data-b07-axis]", activateCrossTab);
       }
 
-      renderCrossTable();
-    };
+      document.getElementById("b07-cross-thead")?.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-b07-cross-sort]");
+        if (!btn) return;
+        const s = getActiveSurvey();
+        if (!s) return;
+        const key = btn.getAttribute("data-b07-cross-sort");
+        if (b07CrossSortKey === key) {
+          b07CrossSortDir = b07CrossSortDir === "desc" ? "asc" : "desc";
+        } else {
+          b07CrossSortKey = key;
+          b07CrossSortDir = key === "label" ? "asc" : "desc";
+        }
+        renderCrossTable(s.responses || [], true);
+      });
+
+      document.getElementById("b07-cross-mobile-sort")?.addEventListener("change", (e) => {
+        const s = getActiveSurvey();
+        if (!s) return;
+        const val = e.target.value || "default";
+        if (val === "default") {
+          b07CrossSortKey = "default";
+          b07CrossSortDir = "desc";
+        } else {
+          const [key, dir] = val.split("_");
+          b07CrossSortKey = key;
+          b07CrossSortDir = dir;
+        }
+        renderCrossTable(s.responses || [], true);
+      });
+    }
 
     selectEl.onchange = () => {
       b07SelectedSurveyId = selectEl.value;
+      b07VocFilter = "ALL";
+      b07VocSearch = "";
+      b07ExpandedComments.clear();
+      b07CrossSortKey = "default";
+      const inp = document.getElementById("b07-voc-search-input");
+      if (inp) inp.value = "";
+      const mSort = document.getElementById("b07-cross-mobile-sort");
+      if (mSort) mSort.value = "default";
       try {
         if (window.history && typeof window.history.replaceState === "function") {
           window.history.replaceState(null, "", surveyUrl("b07", { id: b07SelectedSurveyId }));

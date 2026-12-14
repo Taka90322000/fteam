@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店後アンケート回答 | マチリク" />
   <jsp:param name="description" value="お店のご利用満足度とご感想をお送りください。お礼クーポンが設定されている店舗では回答後にクーポンを受け取れます。" />
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261212_survey_v17" />
+  <jsp:param name="assetVersion" value="20261212_survey_v19" />
 </jsp:include>
 
     <section id="r03-section" class="screen-view r03-view" data-screen="R03">
@@ -105,5 +105,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261212_survey_v17" />
+  <jsp:param name="assetVersion" value="20261212_survey_v19" />
 </jsp:include>
