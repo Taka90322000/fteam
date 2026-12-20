@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート集計 | マチリク" />
   <jsp:param name="description" value="店舗アンケートの回答数、平均満足度、設問別内訳、属性別クロス集計、お客様の自由記述コメントを確認します。" />
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>
 
     <section id="b07-section" class="screen-view b07-view" data-screen="B07">
@@ -108,11 +108,11 @@
         </section>
 
         <!-- Zero-Response / Draft Empty State -->
-        <section id="b07-zero-responses" class="b07-zero-state" hidden aria-live="polite">
+        <section id="b07-zero-responses" class="b07-zero-state" hidden>
           <div class="b07-zero-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
           </div>
-          <h2 id="b07-zero-title" class="b07-zero-title">まだ回答が届いていません</h2>
+          <h2 id="b07-zero-title" class="b07-zero-title" tabindex="-1">まだ回答が届いていません</h2>
           <p id="b07-zero-desc" class="b07-zero-desc">テーブルやレジ横にQRコードを掲示すると、お客様の回答がリアルタイムに集計されます。</p>
           <div class="b07-zero-actions">
             <a id="b07-zero-qr-link" class="b07-btn b07-btn-primary" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyQr.action">店内掲示用QRを開く</a>
@@ -162,7 +162,7 @@
                       <span id="b07-kpi-avg" class="b07-kpi-num b07-tnum">—</span>
                       <span class="b07-kpi-unit">/ 5.0</span>
                     </div>
-                    <div class="b07-star-meter" id="b07-kpi-star-meter" aria-hidden="true"></div>
+                    <div class="b07-star-meter" id="b07-kpi-star-meter"></div>
                   </div>
                 </div>
                 <div id="b07-kpi-avg-sub" class="b07-kpi-sub b07-tnum"></div>
@@ -221,7 +221,7 @@
               <div class="b07-q1-layout">
                 <div class="b07-q1-hero">
                   <div id="b07-q1-hero-score" class="b07-q1-hero-score b07-tnum">—</div>
-                  <div id="b07-q1-hero-stars" class="b07-star-meter" aria-hidden="true"></div>
+                  <div id="b07-q1-hero-stars" class="b07-star-meter"></div>
                   <div id="b07-q1-hero-meta" class="b07-q1-hero-meta b07-tnum"></div>
                 </div>
                 <div id="b07-rating-dist" class="b07-q1-dist-list"></div>
@@ -267,7 +267,7 @@
               </div>
             </div>
 
-            <div class="b07-voc-toolbar b07-no-print" id="b07-voc-toolbar">
+            <search class="b07-voc-toolbar b07-no-print" id="b07-voc-toolbar" aria-label="お客様の声の絞り込み">
               <div class="b07-voc-toolbar-left">
                 <div class="b07-seg-control" role="group" aria-label="★評価で絞り込み" id="b07-voc-star-filters">
                   <button type="button" class="b07-seg-btn is-active" data-b07-voc-filter="ALL" aria-pressed="true" id="b07-voc-btn-all">すべて</button>
@@ -278,7 +278,7 @@
               <div class="b07-voc-toolbar-right">
                 <div class="b07-voc-search-wrap">
                   <svg class="b07-voc-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                  <input type="search" id="b07-voc-search-input" class="b07-voc-search-input" placeholder="コメント・タグ・属性を検索" aria-label="お客様の声を検索" autocomplete="off">
+                  <input type="search" id="b07-voc-search-input" class="b07-voc-search-input" placeholder="コメント・タグ・属性を検索" aria-label="お客様の声を検索" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">
                   <button type="button" id="b07-voc-search-clear" class="b07-voc-search-clear" aria-label="検索語をクリア" hidden>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                   </button>
@@ -289,14 +289,14 @@
                   <option value="rating_asc">評価が低い順</option>
                 </select>
               </div>
-            </div>
+            </search>
 
             <div id="b07-voc-status-bar" class="b07-voc-status-bar b07-no-print" hidden>
               <span id="b07-voc-status-text" class="b07-tnum"></span>
               <button type="button" id="b07-voc-status-reset" class="b07-voc-reset-link">条件をクリア</button>
             </div>
 
-            <div id="b07-voc-grid" class="b07-voc-grid" aria-live="polite"></div>
+            <div id="b07-voc-grid" class="b07-voc-grid"></div>
           </section>
 
           <!-- L3: Demographic Cross-Tab Analytics -->
@@ -309,10 +309,10 @@
             </div>
 
             <div class="b07-cross-toolbar b07-no-print">
-              <div class="b07-seg-control" role="tablist" aria-label="クロス集計の軸" id="b07-cross-tabs">
-                <button type="button" role="tab" id="b07-axis-age" aria-selected="true" aria-controls="b07-cross-panel" tabindex="0" class="b07-seg-btn is-active" data-b07-axis="age">年代別</button>
-                <button type="button" role="tab" id="b07-axis-gender" aria-selected="false" aria-controls="b07-cross-panel" tabindex="-1" class="b07-seg-btn" data-b07-axis="gender">性別</button>
-                <button type="button" role="tab" id="b07-axis-municipality" aria-selected="false" aria-controls="b07-cross-panel" tabindex="-1" class="b07-seg-btn" data-b07-axis="municipality">市区町村別</button>
+              <div class="b07-seg-control" role="tablist" focusgroup="tablist nomemory" aria-label="クロス集計の軸" id="b07-cross-tabs">
+                <button type="button" role="tab" id="b07-axis-age" aria-selected="true" focusgroupstart tabindex="0" class="b07-seg-btn is-active" data-b07-axis="age">年代別</button>
+                <button type="button" role="tab" id="b07-axis-gender" aria-selected="false" tabindex="-1" class="b07-seg-btn" data-b07-axis="gender">性別</button>
+                <button type="button" role="tab" id="b07-axis-municipality" aria-selected="false" tabindex="-1" class="b07-seg-btn" data-b07-axis="municipality">市区町村別</button>
               </div>
               <div class="b07-cross-toolbar-right">
                 <span id="b07-cross-baseline-pill" class="b07-baseline-pill b07-tnum"></span>
@@ -333,27 +333,27 @@
                   <caption id="b07-cross-caption">年代別の回答数・構成比・平均満足度・高評価率</caption>
                   <thead id="b07-cross-thead">
                     <tr>
-                      <th scope="col" data-b07-th-key="label">
-                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="label" aria-description="並び替え可能">
+                      <th scope="col" data-b07-th-key="label" data-type="string">
+                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="label" commandfor="b07-cross-table" command="--sort" aria-description="並び替え可能">
                           <span id="b07-cross-col-label">年代</span>
                           <span class="b07-sort-arrows" aria-hidden="true"></span>
                         </button>
                       </th>
-                      <th scope="col" class="is-num" data-b07-th-key="count">
-                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="count" aria-description="並び替え可能">
+                      <th scope="col" class="is-num" data-b07-th-key="count" data-type="number">
+                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="count" commandfor="b07-cross-table" command="--sort" aria-description="並び替え可能">
                           <span>回答数</span>
                           <span class="b07-sort-arrows" aria-hidden="true"></span>
                         </button>
                       </th>
                       <th scope="col" class="is-num">構成比</th>
-                      <th scope="col" class="is-num" data-b07-th-key="avg">
-                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="avg" aria-description="並び替え可能">
+                      <th scope="col" class="is-num" data-b07-th-key="avg" data-type="number">
+                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="avg" commandfor="b07-cross-table" command="--sort" aria-description="並び替え可能">
                           <span>平均満足度（全体差）</span>
                           <span class="b07-sort-arrows" aria-hidden="true"></span>
                         </button>
                       </th>
-                      <th scope="col" class="is-num" data-b07-th-key="pos">
-                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="pos" aria-description="並び替え可能">
+                      <th scope="col" class="is-num" data-b07-th-key="pos" data-type="number">
+                        <button type="button" class="b07-th-sort-btn" data-b07-cross-sort="pos" commandfor="b07-cross-table" command="--sort" aria-description="並び替え可能">
                           <span>高評価率</span>
                           <span class="b07-sort-arrows" aria-hidden="true"></span>
                         </button>
@@ -374,5 +374,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>

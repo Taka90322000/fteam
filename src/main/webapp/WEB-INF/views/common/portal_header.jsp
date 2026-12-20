@@ -36,7 +36,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261212_survey_v20";
+    assetVersion = "20261212_survey_v21";
   }
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 %>
@@ -66,28 +66,28 @@
       <div class="header-nav-right">
         <% if (currentUser == null) { %>
           <label class="role-picker" id="header-role-picker-wrap" for="preview-role">デモ表示
-            <select id="preview-role" onchange="MachirikuStore.setRole(this.value)">
+            <select id="preview-role">
               <option value="resident" <%= "resident".equalsIgnoreCase(userRole) ? "selected" : "" %>>地域住民</option>
               <option value="business" <%= "business".equalsIgnoreCase(userRole) ? "selected" : "" %>>出店事業主</option>
               <option value="owner" <%= "owner".equalsIgnoreCase(userRole) ? "selected" : "" %>>物件オーナー</option>
               <option value="admin" <%= "admin".equalsIgnoreCase(userRole) ? "selected" : "" %>>運営管理者</option>
             </select>
           </label>
-          <span id="header-role-badge" class="header-role-badge" style="display:none;">
+          <span id="header-role-badge" class="header-role-badge" hidden>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span id="header-role-badge-text">地域住民</span>
           </span>
           <% if (isDemoSession) { %>
-            <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;">
+            <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="header-inline-form">
               <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
               <input type="hidden" name="next" value="login">
-              <button type="submit" class="btn-header-action profile-link" style="border:none; cursor:pointer; font:inherit;">
+              <button type="submit" class="btn-header-action profile-link btn-header-action-submit">
                 <span>ログイン</span>
               </button>
             </form>
-            <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;" onsubmit="return confirm('デモ表示を終了してログアウトしますか？');">
+            <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="header-inline-form" data-confirm-message="デモ表示を終了してログアウトしますか？">
               <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
-              <button type="submit" class="btn-header-action" style="border:none; cursor:pointer; font:inherit;">
+              <button type="submit" class="btn-header-action btn-header-action-submit">
                 <span>デモ終了</span>
               </button>
             </form>
@@ -97,8 +97,8 @@
             </a>
           <% } %>
         <% } else { %>
-          <label class="role-picker" id="header-role-picker-wrap" for="preview-role" style="display:none;">利用者
-            <select id="preview-role" onchange="MachirikuStore.setRole(this.value)">
+          <label class="role-picker" id="header-role-picker-wrap" for="preview-role" hidden>利用者
+            <select id="preview-role">
               <option value="resident" <%= "resident".equalsIgnoreCase(userRole) ? "selected" : "" %>>地域住民</option>
               <option value="business" <%= "business".equalsIgnoreCase(userRole) ? "selected" : "" %>>出店事業主</option>
               <option value="owner" <%= "owner".equalsIgnoreCase(userRole) ? "selected" : "" %>>物件オーナー</option>

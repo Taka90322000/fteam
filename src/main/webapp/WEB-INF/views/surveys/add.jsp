@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
@@ -163,9 +163,9 @@
                 </div>
               </div>
 
-              <div id="b05-questions-container" class="b05-questions-stack" aria-live="polite"></div>
+              <div id="b05-questions-container" class="b05-questions-stack"></div>
 
-              <button type="button" id="b05-add-question-btn" class="b05-btn-ghost-add">＋ 独自設問を追加する</button>
+              <button type="button" id="b05-add-question-btn" class="b05-btn-ghost-add"><span aria-hidden="true">＋</span> 独自設問を追加する</button>
             </section>
           </form>
         </div>
@@ -218,5 +218,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>

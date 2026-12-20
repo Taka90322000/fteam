@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261212_survey_v20";
+    assetVersion = "20261212_survey_v21";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -92,24 +92,24 @@
         <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Login.action">ログイン</a>
         <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Register.action">新規会員登録</a>
         <% } else if (isDemoSession) { %>
-        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;">
+        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="footer-inline-form">
           <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
           <input type="hidden" name="next" value="login">
-          <button type="submit" style="background:none; border:none; padding:0; color:inherit; font:inherit; text-decoration:underline; cursor:pointer;">ログイン</button>
+          <button type="submit" class="footer-link-btn">ログイン</button>
         </form>
-        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;">
+        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="footer-inline-form">
           <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
           <input type="hidden" name="next" value="register">
-          <button type="submit" style="background:none; border:none; padding:0; color:inherit; font:inherit; text-decoration:underline; cursor:pointer;">新規会員登録</button>
+          <button type="submit" class="footer-link-btn">新規会員登録</button>
         </form>
-        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;" onsubmit="return confirm('デモ表示を終了してログアウトしますか？');">
+        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="footer-inline-form" data-confirm-message="デモ表示を終了してログアウトしますか？">
           <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
-          <button type="submit" style="background:none; border:none; padding:0; color:inherit; font:inherit; text-decoration:underline; cursor:pointer;">デモ終了（ログアウト）</button>
+          <button type="submit" class="footer-link-btn">デモ終了（ログアウト）</button>
         </form>
         <% } else { %>
-        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;" onsubmit="return confirm('ログアウトしますか？');">
+        <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="footer-inline-form" data-confirm-message="ログアウトしますか？">
           <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
-          <button type="submit" style="background:none; border:none; padding:0; color:inherit; font:inherit; text-decoration:underline; cursor:pointer;">ログアウト</button>
+          <button type="submit" class="footer-link-btn">ログアウト</button>
         </form>
         <% } %>
       </nav>
@@ -119,8 +119,7 @@
       <div class="prototype-tools-content">
         <p>物件情報は提供されたLIFULL HOME'S掲載データです。投票・応募・送信・予約の保存は画面設計用の試行です。</p>
         <a href="${pageContext.request.contextPath}/index.jsp#s20">全33画面・仕様対応表</a>
-        <button type="button" class="btn-secondary"
-          onclick="MachirikuStore.resetState(); MachirikuApp.navigate('s01')">初期状態に戻す</button>
+        <button type="button" id="footer-reset-state-btn" class="btn-secondary">初期状態に戻す</button>
         <span id="storage-status" role="status"></span>
       </div>
     </details>

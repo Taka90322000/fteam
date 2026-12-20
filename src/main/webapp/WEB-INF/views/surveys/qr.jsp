@@ -3,7 +3,7 @@
   <jsp:param name="title" value="店内掲示用QR | マチリク" />
   <jsp:param name="description" value="テーブルやレジ横に掲示できる印刷対応の来店アンケート卓上POPとQRコードを表示します。" />
   <jsp:param name="pageScreenId" value="s25" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>
 
     <section id="b06-section" class="screen-view b06-view" data-screen="B06">
@@ -148,7 +148,7 @@
 
               <div class="b06-url-box">
                 <input id="b06-answer-url-input" class="b06-url-input" type="text" readonly value="" aria-label="回答用URL">
-                <button type="button" id="b06-copy-url-btn" class="b06-btn b06-btn-secondary b06-btn-sm">URLをコピー</button>
+                <button type="button" id="b06-copy-url-btn" class="b06-btn b06-btn-secondary b06-btn-sm" command="--copy" commandfor="b06-answer-url-input">URLをコピー</button>
               </div>
               <span id="b06-copy-status" class="sr-only" role="status" aria-live="polite"></span>
               <p class="b06-url-hint">SNSやLINE公式アカウントへの案内にはURLコピー、チラシやレシート印字には上の「QR画像を保存（PNG）」をご利用ください。</p>
@@ -173,5 +173,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s25" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>

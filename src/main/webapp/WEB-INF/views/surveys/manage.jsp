@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート管理 | マチリク" />
   <jsp:param name="description" value="店舗で回答してもらう来店アンケートの作成、公開状態管理、QR掲示、集計結果を確認します。" />
   <jsp:param name="pageScreenId" value="s22" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>
 
     <section id="b04-section" class="screen-view b04-view" data-screen="B04">
@@ -68,17 +68,17 @@
 
       <search class="b04-toolbar-panel" aria-label="アンケートの絞り込み">
         <div class="b04-toolbar-row">
-          <div id="b04-status-tabs" class="b04-status-tabs" role="tablist" aria-label="公開状態で絞り込み">
-            <button type="button" role="tab" id="b04-tab-all" class="b04-tab-btn" data-b04-status="ALL" aria-selected="true" aria-controls="b04-list-panel" tabindex="0">
+          <div id="b04-status-tabs" class="b04-status-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="公開状態で絞り込み">
+            <button type="button" role="tab" id="b04-tab-all" class="b04-tab-btn" data-b04-status="ALL" aria-selected="true" focusgroupstart tabindex="0">
               すべて <span id="b04-count-all" class="b04-tab-count">0</span>
             </button>
-            <button type="button" role="tab" id="b04-tab-open" class="b04-tab-btn" data-b04-status="OPEN" aria-selected="false" aria-controls="b04-list-panel" tabindex="-1">
+            <button type="button" role="tab" id="b04-tab-open" class="b04-tab-btn" data-b04-status="OPEN" aria-selected="false" tabindex="-1">
               公開中 <span id="b04-count-open" class="b04-tab-count">0</span>
             </button>
-            <button type="button" role="tab" id="b04-tab-draft" class="b04-tab-btn" data-b04-status="DRAFT" aria-selected="false" aria-controls="b04-list-panel" tabindex="-1">
+            <button type="button" role="tab" id="b04-tab-draft" class="b04-tab-btn" data-b04-status="DRAFT" aria-selected="false" tabindex="-1">
               下書き <span id="b04-count-draft" class="b04-tab-count">0</span>
             </button>
-            <button type="button" role="tab" id="b04-tab-closed" class="b04-tab-btn" data-b04-status="CLOSED" aria-selected="false" aria-controls="b04-list-panel" tabindex="-1">
+            <button type="button" role="tab" id="b04-tab-closed" class="b04-tab-btn" data-b04-status="CLOSED" aria-selected="false" tabindex="-1">
               受付終了 <span id="b04-count-closed" class="b04-tab-count">0</span>
             </button>
           </div>
@@ -123,7 +123,7 @@
           <p id="b04-empty-desc" class="b04-empty-desc">状態タブや検索条件を変更するか、新しいアンケートを作成してください。</p>
           <div class="b04-empty-actions">
             <button type="button" id="b04-reset-filters-btn" class="b04-btn b04-btn-secondary b04-btn-sm">絞り込みをリセット</button>
-            <a id="b04-empty-create-btn" class="b04-btn b04-btn-primary b04-btn-sm" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action">＋ 新しいアンケートを作成</a>
+            <a id="b04-empty-create-btn" class="b04-btn b04-btn-primary b04-btn-sm" href="${pageContext.request.contextPath}/jp/machiriku/servlet/survey/SurveyAdd.action"><span aria-hidden="true">＋</span> 新しいアンケートを作成</a>
           </div>
         </div>
 
@@ -133,5 +133,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s22" />
-  <jsp:param name="assetVersion" value="20261212_survey_v20" />
+  <jsp:param name="assetVersion" value="20261212_survey_v21" />
 </jsp:include>

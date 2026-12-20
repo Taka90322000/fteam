@@ -54,9 +54,41 @@ window.MachirikuApp = (function() {
     });
 
     // 初期ルート読み込み
+    initShellBindings();
     handleHashChange();
     updateHeader();
     initBackToTopButton();
+  }
+
+  function initShellBindings() {
+    if (typeof document === 'undefined') return;
+    const roleSelect = document.getElementById('preview-role');
+    if (roleSelect && roleSelect.dataset?.bound !== 'true') {
+      if (roleSelect.dataset) roleSelect.dataset.bound = 'true';
+      roleSelect.addEventListener('change', (e) => {
+        store.setRole(e.target.value);
+      });
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('form[data-confirm-message]').forEach((form) => {
+        if (form.dataset?.confirmBound === 'true') return;
+        if (form.dataset) form.dataset.confirmBound = 'true';
+        form.addEventListener('submit', (e) => {
+          const msg = form.getAttribute('data-confirm-message');
+          if (msg && typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(msg)) {
+            e.preventDefault();
+          }
+        });
+      });
+    }
+    const resetBtn = document.getElementById('footer-reset-state-btn');
+    if (resetBtn && resetBtn.dataset?.bound !== 'true') {
+      if (resetBtn.dataset) resetBtn.dataset.bound = 'true';
+      resetBtn.addEventListener('click', () => {
+        store.resetState();
+        navigate('s01');
+      });
+    }
   }
 
   function initBackToTopButton() {
@@ -304,7 +336,7 @@ window.MachirikuApp = (function() {
     if (typeof document === 'undefined') return false;
     const wrap = document.getElementById('header-role-picker-wrap');
     const select = document.getElementById('preview-role');
-    return Boolean(wrap && select && wrap.style.display !== 'none');
+    return Boolean(wrap && select && !wrap.hidden && wrap.style.display !== 'none');
   }
 
   function checkRouteAuthorization(screenId) {
@@ -826,14 +858,24 @@ window.MachirikuApp = (function() {
     const roleText = roleLabels[activeRole] || '地域住民';
 
     if (isOnboarding || isUserAuthenticated()) {
-      if (rolePickerWrap) rolePickerWrap.style.display = 'none';
+      if (rolePickerWrap) {
+        rolePickerWrap.hidden = true;
+        rolePickerWrap.style.display = 'none';
+      }
       if (roleBadge) {
+        roleBadge.hidden = false;
         roleBadge.style.display = 'inline-flex';
         if (roleBadgeText) roleBadgeText.textContent = roleText;
       }
     } else {
-      if (rolePickerWrap) rolePickerWrap.style.display = '';
-      if (roleBadge) roleBadge.style.display = 'none';
+      if (rolePickerWrap) {
+        rolePickerWrap.hidden = false;
+        rolePickerWrap.style.display = '';
+      }
+      if (roleBadge) {
+        roleBadge.hidden = true;
+        roleBadge.style.display = 'none';
+      }
     }
 
     const roleSelect = document.getElementById('preview-role');
