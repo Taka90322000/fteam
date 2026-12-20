@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v19" />
+  <jsp:param name="assetVersion" value="20261212_survey_v20" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
@@ -191,8 +191,8 @@
                 <div class="b05-guide-ok">1問につき1テーマに分けると、改善ポイントが明確に集計できます。</div>
               </div>
               <div class="b05-guide-item">
-                <div class="b05-guide-ng">NG: 選択肢が偏っている・多すぎる</div>
-                <div class="b05-guide-ok">肯定〜中立〜改善をバランスよく用意し、3〜5択に収めるのが見やすいです。</div>
+                <div class="b05-guide-ng">NG: 必須設問で当てはまる選択肢がない</div>
+                <div class="b05-guide-ok">必須設問には「その他」「特になし」を含めることで、回答者の途中離脱を防げます。</div>
               </div>
               <div class="b05-guide-item">
                 <div class="b05-guide-ng">NG: 10問以上で回答に5分かかる</div>
@@ -218,5 +218,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v19" />
+  <jsp:param name="assetVersion" value="20261212_survey_v20" />
 </jsp:include>

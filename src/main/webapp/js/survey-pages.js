@@ -822,6 +822,13 @@ window.MachirikuSurveyPages = (function () {
   let b05Questions = [];
   let b05LoadedKey = null;
 
+  const B05_ESCAPE_LABELS = ["その他", "特になし"];
+
+  function b05FindOptionIndexByLabel(q, label) {
+    if (!q || !Array.isArray(q.options)) return -1;
+    return q.options.findIndex((opt) => String(opt?.optionText || "").trim() === label);
+  }
+
   function makeEmptyQuestion(answerKind = "SINGLE") {
     return {
       id: `q-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -830,8 +837,8 @@ window.MachirikuSurveyPages = (function () {
       isRequired: answerKind === "SINGLE",
       options: answerKind === "SINGLE"
         ? [
-            { id: `opt-${Date.now()}-1`, optionText: "" },
-            { id: `opt-${Date.now()}-2`, optionText: "" }
+            { id: `opt-${Date.now()}-1`, optionText: "", isAuto: false },
+            { id: `opt-${Date.now()}-2`, optionText: "", isAuto: false }
           ]
         : []
     };
@@ -999,13 +1006,23 @@ window.MachirikuSurveyPages = (function () {
         descInput.value = targetSurvey.description || "";
         couponSelect.value = targetSurvey.rewardCouponId || "";
         endsInput.value = toDatetimeLocalValue(targetSurvey.endsAt);
-        b05Questions = (targetSurvey.questions || []).map((q) => ({
-          id: q.id,
-          questionText: q.questionText || "",
-          answerKind: q.answerKind === "TEXT" ? "TEXT" : "SINGLE",
-          isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
-          options: (q.options || []).map(o => ({ id: o.id, optionText: o.optionText || "" }))
-        }));
+        b05Questions = (targetSurvey.questions || []).map((q) => {
+          const isReqSingle = q.answerKind !== "TEXT" && Boolean(q.isRequired);
+          return {
+            id: q.id,
+            questionText: q.questionText || "",
+            answerKind: q.answerKind === "TEXT" ? "TEXT" : "SINGLE",
+            isRequired: isReqSingle,
+            options: (q.options || []).map((o) => {
+              const text = o.optionText || "";
+              return {
+                id: o.id,
+                optionText: text,
+                isAuto: isReqSingle && B05_ESCAPE_LABELS.includes(text.trim())
+              };
+            })
+          };
+        });
       } else {
         idInput.value = "";
         srcTplInput.value = "";
@@ -1033,7 +1050,11 @@ window.MachirikuSurveyPages = (function () {
             questionText: q.questionText,
             answerKind: q.answerKind,
             isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
-            options: (q.options || []).map((o, i) => ({ id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`, optionText: o.optionText }))
+            options: (q.options || []).map((o, i) => ({
+              id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`,
+              optionText: o.optionText,
+              isAuto: false
+            }))
           }));
         } else {
           tplSelect.value = "";
@@ -1111,16 +1132,21 @@ window.MachirikuSurveyPages = (function () {
       container.innerHTML = b05Questions.map((q, qIdx) => {
         const qNo = qIdx + 2;
         const isText = q.answerKind === "TEXT";
+        const isReqSingle = !isText && Boolean(q.isRequired);
         const canMoveUp = qIdx > 0;
         const canMoveDown = qIdx < b05Questions.length - 1;
         const canAddOpt = !isText && q.options.length < 8;
         const canRemoveOpt = !isText && q.options.length > 2;
+        const hasOther = !isText && b05FindOptionIndexByLabel(q, "その他") !== -1;
+        const hasNone = !isText && b05FindOptionIndexByLabel(q, "特になし") !== -1;
+        const showEscapeHint = isReqSingle && !hasOther && !hasNone;
 
         return `
           <article class="b05-q-card" data-q-index="${qIdx}">
             <div class="b05-q-card-head">
               <div class="b05-q-badge-group">
                 <span class="b05-q-num-badge">Q${qNo}</span>
+                ${isReqSingle ? '<span class="b05-badge-req">必須</span>' : '<span class="b05-badge-opt">任意</span>'}
               </div>
               <div class="b05-q-icon-actions">
                 <button type="button" class="b05-icon-btn" data-q-move="-1" ${canMoveUp ? "" : "disabled"} aria-label="Q${qNo}を上へ移動" title="上へ移動">
@@ -1165,21 +1191,36 @@ window.MachirikuSurveyPages = (function () {
                   <span>${q.options.length} / 8</span>
                 </div>
                 <div class="b05-options-list">
-                  ${q.options.map((opt, oIdx) => `
-                    <div class="b05-option-row">
-                      <span class="b05-option-num">${oIdx + 1}.</span>
-                      <input id="b05-opt-${qIdx}-${oIdx}" type="text" class="b05-input" maxlength="200" required aria-invalid="false" data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
-                      <button type="button" class="b05-icon-btn is-danger" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除" title="削除">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-                      </button>
-                    </div>
-                  `).join("")}
+                  ${q.options.map((opt, oIdx) => {
+                    const showAutoTag = isReqSingle && Boolean(opt.isAuto);
+                    return `
+                      <div class="b05-option-row">
+                        <span class="b05-option-num">${oIdx + 1}.</span>
+                        <div class="b05-option-input-wrap${showAutoTag ? " is-auto" : ""}">
+                          <input id="b05-opt-${qIdx}-${oIdx}" type="text" class="b05-input" maxlength="200" required aria-invalid="false" data-opt-q="${qIdx}" data-opt-i="${oIdx}" value="${escapeHtml(opt.optionText)}" aria-label="Q${qNo}の選択肢${oIdx + 1}" placeholder="選択肢 ${oIdx + 1}">
+                          ${showAutoTag ? '<span class="b05-auto-option-pill">必須補足</span>' : ""}
+                        </div>
+                        <button type="button" class="b05-icon-btn is-danger" data-opt-remove="${qIdx}:${oIdx}" ${canRemoveOpt ? "" : "disabled"} aria-label="選択肢${oIdx + 1}を削除" title="削除">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                        </button>
+                      </div>
+                    `;
+                  }).join("")}
                 </div>
                 <div id="b05-q-opts-error-${qIdx}" class="form-error-msg"></div>
                 <div class="b05-option-foot">
-                  <button type="button" class="b05-btn-inline-add" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
-                  <span class="b05-field-hint">${canAddOpt ? "" : "上限（8個）に達しています"}</span>
+                  <div class="b05-option-foot-left">
+                    <button type="button" class="b05-btn-inline-add" data-opt-add="${qIdx}" ${canAddOpt ? "" : "disabled"}>＋ 選択肢を追加</button>
+                    ${canAddOpt ? "" : '<span class="b05-field-hint">最大8個まで</span>'}
+                  </div>
+                  ${isReqSingle ? `
+                    <div class="b05-quick-option-actions" role="group" aria-label="必須設問の補足選択肢を追加">
+                      <button type="button" class="b05-quick-opt-btn${hasOther ? " is-added" : ""}" data-quick-opt="${qIdx}:その他" aria-pressed="${hasOther ? "true" : "false"}" ${!hasOther && !canAddOpt ? "disabled" : ""}>${hasOther ? "✓ その他" : "＋ その他"}</button>
+                      <button type="button" class="b05-quick-opt-btn${hasNone ? " is-added" : ""}" data-quick-opt="${qIdx}:特になし" aria-pressed="${hasNone ? "true" : "false"}" ${!hasNone && !canAddOpt ? "disabled" : ""}>${hasNone ? "✓ 特になし" : "＋ 特になし"}</button>
+                    </div>
+                  ` : ""}
                 </div>
+                ${showEscapeHint ? '<p class="b05-escape-hint" role="status">必須設問では回答できないケースを防ぐため、「その他」または「特になし」の追加を推奨しています。</p>' : ""}
               </div>
             `}
           </article>
@@ -1265,7 +1306,9 @@ window.MachirikuSurveyPages = (function () {
           questionText: q.questionText,
           answerKind: q.answerKind,
           isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
-          options: q.answerKind === "SINGLE" ? q.options : []
+          options: q.answerKind === "SINGLE"
+            ? (q.options || []).map((o) => ({ id: o.id, optionText: o.optionText }))
+            : []
         }))
       };
     };
@@ -1425,8 +1468,17 @@ window.MachirikuSurveyPages = (function () {
         if (optInput) {
           const qIdx = Number(optInput.getAttribute("data-opt-q"));
           const oIdx = Number(optInput.getAttribute("data-opt-i"));
-          if (b05Questions[qIdx]?.options?.[oIdx]) {
-            b05Questions[qIdx].options[oIdx].optionText = optInput.value;
+          const opt = b05Questions[qIdx]?.options?.[oIdx];
+          const prevTrimmed = String(opt?.optionText || "").trim();
+          const newVal = optInput.value;
+          const newTrimmed = String(newVal || "").trim();
+          let needsRerender = false;
+          if (opt) {
+            opt.optionText = newVal;
+            if (opt.isAuto && !B05_ESCAPE_LABELS.includes(newTrimmed)) {
+              opt.isAuto = false;
+              needsRerender = true;
+            }
           }
           clearFieldError(optInput);
           const qCard = optInput.closest("[data-q-index]");
@@ -1435,6 +1487,19 @@ window.MachirikuSurveyPages = (function () {
           });
           const optsErrEl = document.getElementById(`b05-q-opts-error-${qIdx}`);
           if (optsErrEl) optsErrEl.style.display = "";
+
+          if (needsRerender || B05_ESCAPE_LABELS.includes(prevTrimmed) || B05_ESCAPE_LABELS.includes(newTrimmed)) {
+            const caretStart = typeof optInput.selectionStart === "number" ? optInput.selectionStart : null;
+            const caretEnd = typeof optInput.selectionEnd === "number" ? optInput.selectionEnd : caretStart;
+            renderQuestions();
+            const restored = document.getElementById(`b05-opt-${qIdx}-${oIdx}`);
+            if (restored) {
+              restored.focus();
+              if (caretStart !== null && typeof restored.setSelectionRange === "function") {
+                restored.setSelectionRange(caretStart, caretEnd);
+              }
+            }
+          }
         }
       });
 
@@ -1444,7 +1509,8 @@ window.MachirikuSurveyPages = (function () {
           const qIdx = Number(reqChk.getAttribute("data-q-required"));
           if (b05Questions[qIdx] && b05Questions[qIdx].answerKind === "SINGLE") {
             b05Questions[qIdx].isRequired = reqChk.checked;
-            updateSummary();
+            renderQuestions();
+            qContainer.querySelector(`[data-q-required="${qIdx}"]`)?.focus();
           }
         }
       });
@@ -1461,8 +1527,8 @@ window.MachirikuSurveyPages = (function () {
             q.isRequired = false;
           } else if (!Array.isArray(q.options) || q.options.length < 2) {
             q.options = [
-              { id: `opt-${Date.now()}-1`, optionText: "" },
-              { id: `opt-${Date.now()}-2`, optionText: "" }
+              { id: `opt-${Date.now()}-1`, optionText: "", isAuto: false },
+              { id: `opt-${Date.now()}-2`, optionText: "", isAuto: false }
             ];
           }
           renderQuestions();
@@ -1533,7 +1599,7 @@ window.MachirikuSurveyPages = (function () {
           const qIdx = Number(addOptBtn.getAttribute("data-opt-add"));
           const q = b05Questions[qIdx];
           if (q && q.options.length < 8) {
-            q.options.push({ id: `opt-${Date.now()}-${q.options.length + 1}`, optionText: "" });
+            q.options.push({ id: `opt-${Date.now()}-${q.options.length + 1}`, optionText: "", isAuto: false });
             renderQuestions();
             document.getElementById(`b05-opt-${qIdx}-${q.options.length - 1}`)?.focus();
           }
@@ -1547,6 +1613,29 @@ window.MachirikuSurveyPages = (function () {
             q.options.splice(Number(oIdxStr), 1);
             renderQuestions();
           }
+          return;
+        }
+        const quickOptBtn = e.target.closest("[data-quick-opt]");
+        if (quickOptBtn && !quickOptBtn.disabled) {
+          const [qIdxStr, label] = quickOptBtn.getAttribute("data-quick-opt").split(":");
+          const q = b05Questions[Number(qIdxStr)];
+          if (!q || q.answerKind !== "SINGLE" || !q.isRequired) return;
+          const existingIdx = b05FindOptionIndexByLabel(q, label);
+          if (existingIdx !== -1) {
+            if (q.options.length <= 2) {
+              showToast("選択肢は最低2個必要なため削除できません");
+              return;
+            }
+            q.options.splice(existingIdx, 1);
+          } else {
+            if (q.options.length >= 8) {
+              showToast("選択肢が上限（8個）に達しているため追加できません");
+              return;
+            }
+            q.options.push({ id: `opt-${Date.now()}-${q.options.length + 1}`, optionText: label, isAuto: true });
+          }
+          renderQuestions();
+          qContainer.querySelector(`[data-quick-opt="${qIdxStr}:${label}"]`)?.focus();
         }
       });
 
@@ -1578,7 +1667,8 @@ window.MachirikuSurveyPages = (function () {
             isRequired: q.answerKind === "TEXT" ? false : Boolean(q.isRequired),
             options: (q.options || []).map((o, i) => ({
               id: `opt-${Date.now()}-${q.questionNo}-${i + 1}`,
-              optionText: o.optionText
+              optionText: o.optionText,
+              isAuto: false
             }))
           }));
           clearAllFieldErrors();
