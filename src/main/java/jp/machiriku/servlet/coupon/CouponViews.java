@@ -7,6 +7,7 @@ import jp.machiriku.servlet.MemberSession;
 
 /** クーポン系画面のビューパス定数と共通フォワード処理。 */
 public final class CouponViews {
+    public static final String MANAGE = "/WEB-INF/views/coupons/manage.jsp";
     public static final String ADD = "/WEB-INF/views/coupons/add.jsp";
 
     private CouponViews() { }

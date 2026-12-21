@@ -12,7 +12,7 @@
   <jsp:param name="title" value="クーポンをつくる | マチリク" />
   <jsp:param name="description" value="出店店舗の割引率・割引額・無料サービスクーポンを作成し、投票住民・アンケート回答者・登録住民へ配布します。" />
   <jsp:param name="pageScreenId" value="s29" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>
 
     <section id="s29-section" class="screen-view s29-view" data-screen="S29">
@@ -22,7 +22,7 @@
           <span class="s29-breadcrumb-sep" aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
-          <a class="s29-breadcrumb-link" href="${pageContext.request.contextPath}/index.jsp#s28">クーポン管理</a>
+          <a class="s29-breadcrumb-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponManage.action">クーポン管理</a>
           <span class="s29-breadcrumb-sep" aria-hidden="true">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </span>
@@ -44,7 +44,7 @@
             <span id="s29-issued-banner-msg">クーポンを発行しました</span>
           </div>
           <div class="s29-issued-banner-actions">
-            <a class="s29-issued-link-btn" href="${pageContext.request.contextPath}/index.jsp#s28">クーポン管理を見る</a>
+            <a class="s29-issued-link-btn" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponManage.action">クーポン管理を見る</a>
             <button type="button" class="s29-issued-reset-btn" id="s29-reset-form-btn">続けてもう1件つくる</button>
           </div>
         </div>
@@ -348,7 +348,7 @@
                   <button type="submit" class="s29-btn-primary" id="s29-submit-btn">
                     入力内容を確認する
                   </button>
-                  <a class="s29-btn-secondary s29-btn-link" href="${pageContext.request.contextPath}/index.jsp#s28">クーポン管理へ戻る</a>
+                  <a class="s29-btn-secondary s29-btn-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponManage.action">クーポン管理へ戻る</a>
                 </div>
               </div>
             </aside>
@@ -371,5 +371,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s29" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>

@@ -45,6 +45,9 @@ window.MachirikuApp = (function() {
       if (change.type === 'coupon_create' && currentScreenId === 's29') {
         return;
       }
+      if (change.type === 'coupon_status' && currentScreenId === 's28') {
+        return;
+      }
       renderCurrentScreen(change.type !== 'role' && change.type !== 'reset');
       if (change.resetForm) {
         const keyword = document.getElementById('search-keyword');
@@ -206,6 +209,7 @@ window.MachirikuApp = (function() {
     r03: '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     s27: '/jp/machiriku/servlet/survey/SurveyResult.action',
     b07: '/jp/machiriku/servlet/survey/SurveyResult.action',
+    s28: '/jp/machiriku/servlet/coupon/CouponManage.action',
     s29: '/jp/machiriku/servlet/coupon/CouponAdd.action'
   };
 
@@ -705,6 +709,10 @@ window.MachirikuApp = (function() {
       }
     } else if (currentScreenId === "s25") {
       initS25Qr();
+    } else if (currentScreenId === "s28") {
+      if (typeof screens.initS28 === 'function') {
+        screens.initS28();
+      }
     } else if (currentScreenId === "s29") {
       if (typeof screens.initS29 === 'function') {
         screens.initS29();
@@ -744,6 +752,7 @@ window.MachirikuApp = (function() {
     r03: '来店後アンケート回答 | マチリク',
     s27: '来店アンケート集計 | マチリク',
     b07: '来店アンケート集計 | マチリク',
+    s28: 'クーポン管理 | マチリク',
     s29: 'クーポンをつくる | マチリク'
   };
 

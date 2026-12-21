@@ -19,13 +19,14 @@ import jp.machiriku.bean.User;
 import jp.machiriku.tool.Action;
 import jp.machiriku.tool.FrontController;
 
-/** クーポン作成Actionのフォワード先・FrontController解決・HTTPメソッド制御を検証する。 */
+/** クーポン管理・作成Actionのフォワード先・FrontController解決・HTTPメソッド制御を検証する。 */
 public class CouponActionsTest {
 
     private record RouteCase(String servletPath, Action action, String expectedView) { }
 
     private static List<RouteCase> allCases() {
         return List.of(
+                new RouteCase("/jp/machiriku/servlet/coupon/CouponManage.action", new CouponManageAction(), CouponViews.MANAGE),
                 new RouteCase("/jp/machiriku/servlet/coupon/CouponAdd.action", new CouponAddAction(), CouponViews.ADD)
         );
     }
@@ -62,7 +63,7 @@ public class CouponActionsTest {
     }
 
     @Test
-    public void frontControllerResolvesAndDispatchesCouponAddAction() throws Exception {
+    public void frontControllerResolvesAndDispatchesCouponActions() throws Exception {
         FrontController fc = new FrontController();
         for (RouteCase tc : allCases()) {
             Harness getReq = new Harness("GET", tc.servletPath());

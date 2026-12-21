@@ -1,11 +1,12 @@
 /**
- * マチリク (Machiriku) - クーポン作成画面 (S29) コントローラー
+ * マチリク (Machiriku) - クーポン管理・作成画面 (S28 / S29) コントローラー
  *
  * 将来のバックエンド(Java/DB)連携時は、本ファイル先頭の CouponRepository のみを
  * API呼び出しに差し替えることで、画面ロジックを変更せず移行できる構成とする。
  */
 window.MachirikuCouponPages = (function () {
   const COUPON_ROUTES = {
+    s28: "/jp/machiriku/servlet/coupon/CouponManage.action",
     s29: "/jp/machiriku/servlet/coupon/CouponAdd.action"
   };
 
@@ -97,8 +98,23 @@ window.MachirikuCouponPages = (function () {
       });
       return list;
     },
+    getCoupons() {
+      return this.getState()?.coupons || [];
+    },
+    syncCoupons() {
+      return this.getStore()?.syncCouponsFromStorage?.() || { changed: false, coupons: this.getCoupons(), addedIds: [] };
+    },
+    getStorageKey() {
+      return this.getStore()?.getStorageKey?.() || "";
+    },
+    getSurveys() {
+      return this.getState()?.surveys || [];
+    },
     createCoupon(payload) {
       return this.getStore()?.createCoupon?.(payload) || null;
+    },
+    toggleCouponStatus(couponId, nextStatus) {
+      return this.getStore()?.toggleCouponStatus?.(couponId, nextStatus) || { success: false, message: "状態変更に失敗しました" };
     }
   };
 
@@ -985,8 +1001,777 @@ window.MachirikuCouponPages = (function () {
     return true;
   }
 
+  // =========================================================================
+  // S28: クーポン管理 ハイドレーション & コントローラー
+  // =========================================================================
+  const s28FilterState = {
+    status: "ALL",
+    keyword: "",
+    store: "ALL"
+  };
+  let boundSyncManage = null;
+
+  function isUnlimitedCoupon(c) {
+    return Boolean(c && (c.unlimited === true || c.maxLimit == null || Number(c.maxLimit) <= 0));
+  }
+
+  function computeCouponStatus(c, todayIso = formatLocalIsoDate(new Date())) {
+    if (c.expireDate && c.expireDate < todayIso) {
+      return { key: "ENDED", label: "期限終了", cls: "is-ended" };
+    }
+    const unlimited = isUnlimitedCoupon(c);
+    const maxLimit = Number(c.maxLimit);
+    if (!unlimited && Number.isFinite(maxLimit) && maxLimit > 0 && (Number(c.usedCount) || 0) >= maxLimit) {
+      return { key: "ENDED", label: "上限終了", cls: "is-ended" };
+    }
+    if (c.status === "stopped" || c.manualPaused === true) {
+      return { key: "PAUSED", label: "停止中", cls: "is-paused" };
+    }
+    return { key: "ACTIVE", label: "配布中", cls: "is-active" };
+  }
+
+  function getManageTargetMeta(c) {
+    if (c.targetType === "survey_respondent") {
+      const linkedCount = CouponRepository.getSurveys().filter(s => s && s.rewardCouponId === c.id).length;
+      return {
+        label: "来店後アンケートの回答者",
+        sub: linkedCount > 0 ? `来店アンケートのお礼に設定中（${linkedCount}件）` : "来店アンケート画面で設定可能"
+      };
+    }
+    if (c.targetType === "all_voters") {
+      const prop = c.propId ? CouponRepository.getPropertyById(c.propId) : null;
+      const voters = Math.max(0, Number(prop?.votesCount) || 0);
+      return {
+        label: c.targetLabel || "この空き店舗に投票した住民",
+        sub: voters > 0 ? `${voters.toLocaleString("ja-JP")}人へ一斉配布済み` : "投票住民へ配布済み"
+      };
+    }
+    return {
+      label: c.targetLabel || "マチリク登録住民全員",
+      sub: "約1,200人へ配布済み"
+    };
+  }
+
+  function hydrateManagePage(params = {}) {
+    if (typeof document === "undefined") return false;
+    const section = document.getElementById("s28-section");
+    if (!section) return false;
+
+    showRoleNotice("s28-role-notice", "s28-role-switch-btn", ["business", "admin"], "出店事業主", "business");
+
+    const requestedStatus = String(params.status || "").trim().toUpperCase();
+    if (section.dataset.s28Bound !== "true" && ["ALL", "ACTIVE", "PAUSED", "ENDED"].includes(requestedStatus)) {
+      s28FilterState.status = requestedStatus;
+    }
+
+    if (section.dataset.s28Bound === "true") {
+      if (typeof boundSyncManage === "function") boundSyncManage();
+      return true;
+    }
+    section.dataset.s28Bound = "true";
+
+    const el = {
+      kpiActive: document.getElementById("s28-kpi-active"),
+      kpiLivePill: document.getElementById("s28-kpi-live-pill"),
+      kpiTotal: document.getElementById("s28-kpi-total"),
+      kpiUsed: document.getElementById("s28-kpi-used"),
+      kpiSurvey: document.getElementById("s28-kpi-survey"),
+      toolbarPanel: document.getElementById("s28-toolbar-panel"),
+      countAll: document.getElementById("s28-count-all"),
+      countActive: document.getElementById("s28-count-active"),
+      countPaused: document.getElementById("s28-count-paused"),
+      countEnded: document.getElementById("s28-count-ended"),
+      visibleCount: document.getElementById("s28-visible-count"),
+      tabBtns: Array.from(section.querySelectorAll("[data-s28-status]")),
+      keywordInput: document.getElementById("s28-keyword-input"),
+      keywordClear: document.getElementById("s28-keyword-clear"),
+      storeFilter: document.getElementById("s28-store-filter"),
+      tableCard: document.getElementById("s28-table-card"),
+      tbody: document.getElementById("s28-coupon-tbody"),
+      mobileList: document.getElementById("s28-mobile-list"),
+      emptyFilter: document.getElementById("s28-empty-filter"),
+      emptyAll: document.getElementById("s28-empty-all"),
+      clearFiltersBtn: document.getElementById("s28-clear-filters-btn"),
+      detailModal: document.getElementById("s28-detail-modal"),
+      detailCloseBtn: document.getElementById("s28-detail-close-btn"),
+      dtStore: document.getElementById("s28-dt-store"),
+      dtBenefit: document.getElementById("s28-dt-benefit"),
+      dtTitle: document.getElementById("s28-dt-title"),
+      dtExpire: document.getElementById("s28-dt-expire"),
+      dtLimitRow: document.getElementById("s28-dt-limit-row"),
+      dtLimit: document.getElementById("s28-dt-limit"),
+      dtCondTags: document.getElementById("s28-dt-cond-tags"),
+      dtCondNote: document.getElementById("s28-dt-cond-note"),
+      dtInfoList: document.getElementById("s28-dt-info-list"),
+      dtModalFooter: document.getElementById("s28-dt-modal-footer"),
+      confirmModal: document.getElementById("s28-confirm-modal"),
+      confirmTitle: document.getElementById("s28-confirm-modal-title"),
+      confirmDesc: document.getElementById("s28-confirm-desc"),
+      confirmCloseBtn: document.getElementById("s28-confirm-close-btn"),
+      confirmOkBtn: document.getElementById("s28-confirm-ok-btn")
+    };
+
+    const bindDialogLightDismiss = (dialog) => {
+      if (!dialog || (typeof HTMLDialogElement !== "undefined" && "closedBy" in HTMLDialogElement.prototype)) return;
+      const isOutside = (ev) => {
+        const r = dialog.getBoundingClientRect();
+        return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener("pointerdown", (ev) => {
+        pressedOutside = isOutside(ev);
+      });
+      dialog.addEventListener("pointerup", (ev) => {
+        if (pressedOutside && isOutside(ev)) dialog.close("cancel");
+      });
+    };
+
+    const populateStoreFilter = () => {
+      if (!el.storeFilter) return;
+      const coupons = CouponRepository.getCoupons();
+      const stores = Array.from(new Set(coupons.map(c => c.storeName).filter(Boolean)));
+      if (s28FilterState.store !== "ALL" && !stores.includes(s28FilterState.store)) {
+        s28FilterState.store = "ALL";
+      }
+      el.storeFilter.replaceChildren();
+      const allOpt = document.createElement("option");
+      allOpt.value = "ALL";
+      allOpt.textContent = "すべての店舗";
+      el.storeFilter.appendChild(allOpt);
+      stores.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = s;
+        opt.textContent = s;
+        el.storeFilter.appendChild(opt);
+      });
+      el.storeFilter.value = s28FilterState.store;
+    };
+
+    const buildUsageBlock = (c) => {
+      const unit = getLimitUnit(c.usageMode);
+      const unlimited = isUnlimitedCoupon(c);
+      const used = Math.max(0, Number(c.usedCount) || 0);
+      const maxLimit = unlimited ? null : Math.floor(Number(c.maxLimit));
+
+      const wrap = document.createElement("div");
+      wrap.className = "s28-usage-cell";
+
+      const nums = document.createElement("div");
+      nums.className = "s28-usage-nums";
+      const strong = document.createElement("strong");
+      strong.textContent = `${used.toLocaleString("ja-JP")}${unit}`;
+      const cap = document.createElement("span");
+      cap.className = "s28-usage-cap";
+      cap.textContent = unlimited ? "/ 上限なし" : `/ ${maxLimit.toLocaleString("ja-JP")}${unit}`;
+      nums.appendChild(strong);
+      nums.appendChild(cap);
+      wrap.appendChild(nums);
+
+      if (!unlimited && maxLimit > 0) {
+        const pct = Math.min(100, Math.round((used / maxLimit) * 100));
+        const track = document.createElement("div");
+        track.className = "s28-progress-track";
+        const fill = document.createElement("div");
+        fill.className = "s28-progress-fill" + (pct >= 100 ? " is-full" : (pct >= 80 ? " is-high" : ""));
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        wrap.appendChild(track);
+
+        const caption = document.createElement("div");
+        caption.className = "s28-usage-caption";
+        caption.textContent = pct >= 100
+          ? "上限到達"
+          : `残り ${Math.max(0, maxLimit - used).toLocaleString("ja-JP")}${unit}（${pct}%消化）`;
+        wrap.appendChild(caption);
+      } else {
+        const caption = document.createElement("div");
+        caption.className = "s28-usage-caption";
+        caption.textContent = "利用上限なし";
+        wrap.appendChild(caption);
+      }
+
+      return wrap;
+    };
+
+    const fallbackCopy = (text) => {
+      if (!document.body || typeof document.createElement !== "function") return;
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); } catch (_) {}
+      document.body.removeChild(ta);
+    };
+
+    const copyText = (text, triggerBtn) => {
+      const onCopied = () => {
+        window.MachirikuApp?.showToast?.(`クーポン番号「${text}」をコピーしました`);
+        if (triggerBtn) {
+          clearTimeout(triggerBtn._copyTimer);
+          triggerBtn.textContent = "コピー済み";
+          triggerBtn.classList.add("is-copied");
+          triggerBtn._copyTimer = setTimeout(() => {
+            triggerBtn.textContent = "コピー";
+            triggerBtn.classList.remove("is-copied");
+          }, 1600);
+        }
+      };
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard.writeText(text)
+          .then(onCopied)
+          .catch(() => { fallbackCopy(text); onCopied(); });
+      } else {
+        fallbackCopy(text);
+        onCopied();
+      }
+    };
+
+    const openToggleConfirm = (couponId) => {
+      const c = CouponRepository.getCoupons().find(item => item.id === couponId);
+      if (!c || !el.confirmModal) return;
+      const st = computeCouponStatus(c);
+      if (st.key === "ENDED") return;
+      const pausing = st.key === "ACTIVE";
+      el.confirmModal.dataset.pendingId = couponId;
+
+      if (el.confirmTitle) {
+        el.confirmTitle.textContent = pausing
+          ? "このクーポンの配布を停止しますか？"
+          : "このクーポンの配布を再開しますか？";
+      }
+      if (el.confirmDesc) {
+        el.confirmDesc.textContent = pausing
+          ? `「${c.title}」を停止すると、住民は店頭でこのクーポンを利用できなくなります（アンケートのお礼付与も一時停止されます）。後からいつでも再開できます。`
+          : `「${c.title}」を再開すると、有効期限内・上限内の範囲で再び利用可能になります。`;
+      }
+      if (el.confirmOkBtn) {
+        el.confirmOkBtn.textContent = pausing ? "配布を停止する" : "配布を再開する";
+        el.confirmOkBtn.classList.toggle("is-danger", pausing);
+      }
+      if (typeof el.confirmModal.showModal === "function") {
+        el.confirmModal.returnValue = "";
+        el.confirmModal.showModal();
+      }
+    };
+
+    const openDetailModal = (couponId) => {
+      const c = CouponRepository.getCoupons().find(item => item.id === couponId);
+      if (!c || !el.detailModal) return;
+      const st = computeCouponStatus(c);
+      const unit = getLimitUnit(c.usageMode);
+      const unlimited = isUnlimitedCoupon(c);
+      const targetMeta = getManageTargetMeta(c);
+      const rules = Array.isArray(c.rules) ? c.rules.filter(Boolean) : [];
+      const minSpendNum = Number(c.minSpend);
+      const hasMinSpend = c.minSpend !== null && c.minSpend !== undefined && String(c.minSpend).trim() !== "" && Number.isFinite(minSpendNum) && minSpendNum > 0;
+      const conditionNote = c.conditionNote ? String(c.conditionNote).trim() : "";
+
+      if (el.dtStore) el.dtStore.textContent = c.storeName || "";
+      if (el.dtBenefit) el.dtBenefit.textContent = c.discountValue || "";
+      if (el.dtTitle) el.dtTitle.textContent = c.title || "";
+      if (el.dtExpire) el.dtExpire.textContent = formatJpDate(c.expireDate);
+
+      if (el.dtLimitRow && el.dtLimit) {
+        if (!unlimited && Number(c.maxLimit) > 0) {
+          el.dtLimit.textContent = `利用先着${Math.floor(Number(c.maxLimit)).toLocaleString("ja-JP")}${unit}（利用順・上限到達で終了）`;
+          el.dtLimitRow.hidden = false;
+        } else {
+          el.dtLimitRow.hidden = true;
+        }
+      }
+
+      if (el.dtCondTags) {
+        el.dtCondTags.replaceChildren();
+        const modePill = document.createElement("span");
+        modePill.className = "s28-ticket-cond-pill is-sys";
+        modePill.textContent = c.usageMode === "multi" ? "期間中何度でも可" : "1人1回まで";
+        el.dtCondTags.appendChild(modePill);
+
+        if (hasMinSpend) {
+          const sp = document.createElement("span");
+          sp.className = "s28-ticket-cond-pill";
+          sp.textContent = `お会計${Math.floor(minSpendNum).toLocaleString("ja-JP")}円以上`;
+          el.dtCondTags.appendChild(sp);
+        }
+        rules.forEach((r) => {
+          const p = document.createElement("span");
+          p.className = "s28-ticket-cond-pill";
+          p.textContent = r;
+          el.dtCondTags.appendChild(p);
+        });
+      }
+
+      if (el.dtCondNote) {
+        if (conditionNote) {
+          el.dtCondNote.textContent = `※ ${conditionNote}`;
+          el.dtCondNote.hidden = false;
+        } else {
+          el.dtCondNote.textContent = "";
+          el.dtCondNote.hidden = true;
+        }
+      }
+
+      if (el.dtInfoList) {
+        el.dtInfoList.replaceChildren();
+        const staffRuleText = rules.length
+          ? rules.join(" / ")
+          : (!hasMinSpend && !conditionNote && c.condition ? c.condition : "指定なし");
+        const rows = [
+          ["状態", st.label],
+          ["配布対象", `${targetMeta.label}（${targetMeta.sub}）`],
+          ["利用状況", unlimited
+            ? `${Math.max(0, Number(c.usedCount) || 0).toLocaleString("ja-JP")}${unit} / 上限なし`
+            : `${Math.max(0, Number(c.usedCount) || 0).toLocaleString("ja-JP")} / ${Math.floor(Number(c.maxLimit)).toLocaleString("ja-JP")}${unit}（利用先着）`],
+          ["最低利用金額", hasMinSpend ? `お会計${Math.floor(minSpendNum).toLocaleString("ja-JP")}円以上` : "指定なし"],
+          ["店頭確認ルール", staffRuleText]
+        ];
+        if (conditionNote) rows.push(["その他の補足", conditionNote]);
+
+        rows.forEach(([k, v]) => {
+          const row = document.createElement("div");
+          row.className = "s28-detail-row";
+          const ke = document.createElement("dt");
+          ke.className = "s28-detail-key";
+          ke.textContent = k;
+          const ve = document.createElement("dd");
+          ve.className = "s28-detail-val";
+          ve.textContent = v;
+          row.appendChild(ke);
+          row.appendChild(ve);
+          el.dtInfoList.appendChild(row);
+        });
+
+        const codeRow = document.createElement("div");
+        codeRow.className = "s28-detail-row";
+        const ck = document.createElement("dt");
+        ck.className = "s28-detail-key";
+        ck.textContent = "クーポン番号";
+        const cv = document.createElement("dd");
+        cv.className = "s28-code-copy-wrap";
+        const mono = document.createElement("span");
+        mono.className = "s28-code-mono";
+        mono.textContent = c.code || "-";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "s28-copy-mini-btn";
+        copyBtn.textContent = "コピー";
+        copyBtn.addEventListener("click", () => copyText(c.code || "", copyBtn));
+        cv.appendChild(mono);
+        cv.appendChild(copyBtn);
+        codeRow.appendChild(ck);
+        codeRow.appendChild(cv);
+        el.dtInfoList.appendChild(codeRow);
+      }
+
+      if (el.dtModalFooter) {
+        el.dtModalFooter.replaceChildren();
+        if (st.key === "ACTIVE" || st.key === "PAUSED") {
+          const togBtn = document.createElement("button");
+          togBtn.type = "button";
+          togBtn.className = st.key === "ACTIVE" ? "s28-btn-danger-ghost" : "s28-btn-resume";
+          togBtn.textContent = st.key === "ACTIVE" ? "配布を停止する" : "配布を再開する";
+          togBtn.addEventListener("click", () => {
+            el.detailModal.close("toggle");
+            openToggleConfirm(c.id);
+          });
+          el.dtModalFooter.appendChild(togBtn);
+        }
+
+        const closeForm = document.createElement("form");
+        closeForm.method = "dialog";
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "submit";
+        closeBtn.value = "close";
+        closeBtn.className = "s28-btn-secondary";
+        closeBtn.textContent = "閉じる";
+        closeForm.appendChild(closeBtn);
+        el.dtModalFooter.appendChild(closeForm);
+      }
+
+      if (typeof el.detailModal.showModal === "function") {
+        el.detailModal.returnValue = "";
+        el.detailModal.showModal();
+      }
+    };
+
+    const renderList = () => {
+      const coupons = CouponRepository.getCoupons();
+      const todayIso = formatLocalIsoDate(new Date());
+
+      let active = 0;
+      let paused = 0;
+      let ended = 0;
+      let totalUsed = 0;
+      let surveyLinked = 0;
+
+      coupons.forEach((c) => {
+        const st = computeCouponStatus(c, todayIso);
+        if (st.key === "ACTIVE") active++;
+        else if (st.key === "PAUSED") paused++;
+        else ended++;
+        totalUsed += Math.max(0, Number(c.usedCount) || 0);
+        if (c.targetType === "survey_respondent" && st.key === "ACTIVE") surveyLinked++;
+      });
+
+      if (el.kpiActive) el.kpiActive.textContent = String(active);
+      if (el.kpiLivePill) el.kpiLivePill.hidden = active === 0;
+      if (el.kpiTotal) el.kpiTotal.textContent = String(coupons.length);
+      if (el.kpiUsed) el.kpiUsed.textContent = totalUsed.toLocaleString("ja-JP");
+      if (el.kpiSurvey) el.kpiSurvey.textContent = String(surveyLinked);
+
+      if (el.countAll) el.countAll.textContent = String(coupons.length);
+      if (el.countActive) el.countActive.textContent = String(active);
+      if (el.countPaused) el.countPaused.textContent = String(paused);
+      if (el.countEnded) el.countEnded.textContent = String(ended);
+
+      el.tabBtns.forEach((btn) => {
+        const isAct = btn.dataset.s28Status === s28FilterState.status;
+        btn.classList.toggle("is-active", isAct);
+        btn.setAttribute("aria-pressed", String(isAct));
+      });
+
+      if (el.keywordClear) el.keywordClear.hidden = !s28FilterState.keyword;
+
+      if (!coupons.length) {
+        if (el.toolbarPanel) el.toolbarPanel.hidden = true;
+        if (el.tableCard) el.tableCard.hidden = true;
+        if (el.mobileList) el.mobileList.hidden = true;
+        if (el.emptyFilter) el.emptyFilter.hidden = true;
+        if (el.emptyAll) el.emptyAll.hidden = false;
+        return;
+      }
+
+      if (el.toolbarPanel) el.toolbarPanel.hidden = false;
+      if (el.emptyAll) el.emptyAll.hidden = true;
+
+      const kw = s28FilterState.keyword.trim().toLowerCase();
+      const filtered = coupons.filter((c) => {
+        const st = computeCouponStatus(c, todayIso);
+        if (s28FilterState.status !== "ALL" && st.key !== s28FilterState.status) return false;
+        if (s28FilterState.store !== "ALL" && c.storeName !== s28FilterState.store) return false;
+        if (kw) {
+          const hay = `${c.title || ""} ${c.storeName || ""} ${c.code || ""} ${c.discountValue || ""}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      if (el.visibleCount) el.visibleCount.textContent = String(filtered.length);
+      if (el.tbody) el.tbody.replaceChildren();
+      if (el.mobileList) el.mobileList.replaceChildren();
+
+      if (!filtered.length) {
+        if (el.tableCard) el.tableCard.hidden = true;
+        if (el.mobileList) el.mobileList.hidden = true;
+        if (el.emptyFilter) el.emptyFilter.hidden = false;
+        return;
+      }
+
+      if (el.tableCard) el.tableCard.hidden = false;
+      if (el.mobileList) el.mobileList.hidden = false;
+      if (el.emptyFilter) el.emptyFilter.hidden = true;
+
+      filtered.forEach((c) => {
+        const st = computeCouponStatus(c, todayIso);
+        const targetMeta = getManageTargetMeta(c);
+        const isExpired = Boolean(c.expireDate && c.expireDate < todayIso);
+        const isMulti = c.usageMode === "multi";
+
+        if (el.tbody) {
+          const tr = document.createElement("tr");
+
+          const td1 = document.createElement("td");
+          const titleBtn = document.createElement("button");
+          titleBtn.type = "button";
+          titleBtn.className = "s28-cpn-title-btn";
+          titleBtn.textContent = c.title || "";
+          titleBtn.addEventListener("click", () => openDetailModal(c.id));
+          td1.appendChild(titleBtn);
+
+          const subRow = document.createElement("div");
+          subRow.className = "s28-cpn-sub-row";
+          const storeSpan = document.createElement("span");
+          storeSpan.textContent = c.storeName || "";
+          const modeTag = document.createElement("span");
+          modeTag.className = "s28-mini-tag";
+          modeTag.textContent = isMulti ? "何度でも" : "1人1回";
+          subRow.appendChild(storeSpan);
+          subRow.appendChild(modeTag);
+          td1.appendChild(subRow);
+          tr.appendChild(td1);
+
+          const td2 = document.createElement("td");
+          const pill = document.createElement("span");
+          pill.className = "s28-benefit-pill";
+          pill.textContent = c.discountValue || "";
+          td2.appendChild(pill);
+          tr.appendChild(td2);
+
+          const td3 = document.createElement("td");
+          const tMain = document.createElement("div");
+          tMain.className = "s28-target-main";
+          tMain.textContent = targetMeta.label;
+          const tSub = document.createElement("div");
+          tSub.className = "s28-target-sub";
+          tSub.textContent = targetMeta.sub;
+          td3.appendChild(tMain);
+          td3.appendChild(tSub);
+          tr.appendChild(td3);
+
+          const td4 = document.createElement("td");
+          td4.appendChild(buildUsageBlock(c));
+          tr.appendChild(td4);
+
+          const td5 = document.createElement("td");
+          const expSpan = document.createElement("span");
+          expSpan.className = "s28-expire-date" + (isExpired ? " is-expired" : "");
+          expSpan.textContent = c.expireDate ? `${formatSlashDate(c.expireDate)} まで` : "未設定";
+          td5.appendChild(expSpan);
+          tr.appendChild(td5);
+
+          const td6 = document.createElement("td");
+          const stBadge = document.createElement("span");
+          stBadge.className = `s28-status-badge ${st.cls}`;
+          stBadge.textContent = st.label;
+          td6.appendChild(stBadge);
+          tr.appendChild(td6);
+
+          const td7 = document.createElement("td");
+          const actions = document.createElement("div");
+          actions.className = "s28-row-actions";
+
+          const detailBtn = document.createElement("button");
+          detailBtn.type = "button";
+          detailBtn.className = "s28-btn-secondary";
+          detailBtn.textContent = "詳細";
+          detailBtn.addEventListener("click", () => openDetailModal(c.id));
+          actions.appendChild(detailBtn);
+
+          if (st.key === "ACTIVE") {
+            const stopBtn = document.createElement("button");
+            stopBtn.type = "button";
+            stopBtn.className = "s28-btn-danger-ghost";
+            stopBtn.textContent = "停止";
+            stopBtn.addEventListener("click", () => openToggleConfirm(c.id));
+            actions.appendChild(stopBtn);
+          } else if (st.key === "PAUSED") {
+            const resumeBtn = document.createElement("button");
+            resumeBtn.type = "button";
+            resumeBtn.className = "s28-btn-resume";
+            resumeBtn.textContent = "再開";
+            resumeBtn.addEventListener("click", () => openToggleConfirm(c.id));
+            actions.appendChild(resumeBtn);
+          }
+
+          td7.appendChild(actions);
+          tr.appendChild(td7);
+          el.tbody.appendChild(tr);
+        }
+
+        if (el.mobileList) {
+          const card = document.createElement("article");
+          card.className = "s28-mobile-card";
+
+          const mHead = document.createElement("div");
+          mHead.className = "s28-mobile-card-head";
+          const mLeft = document.createElement("div");
+          mLeft.className = "s28-mobile-card-title-wrap";
+          const mTitle = document.createElement("button");
+          mTitle.type = "button";
+          mTitle.className = "s28-cpn-title-btn";
+          mTitle.textContent = c.title || "";
+          mTitle.addEventListener("click", () => openDetailModal(c.id));
+          const mStore = document.createElement("div");
+          mStore.className = "s28-cpn-sub-row";
+          mStore.textContent = c.storeName || "";
+          mLeft.appendChild(mTitle);
+          mLeft.appendChild(mStore);
+
+          const mStatus = document.createElement("span");
+          mStatus.className = `s28-status-badge ${st.cls}`;
+          mStatus.textContent = st.label;
+          mHead.appendChild(mLeft);
+          mHead.appendChild(mStatus);
+          card.appendChild(mHead);
+
+          const mBenefitRow = document.createElement("div");
+          mBenefitRow.className = "s28-mobile-benefit-row";
+          const mPill = document.createElement("span");
+          mPill.className = "s28-benefit-pill";
+          mPill.textContent = c.discountValue || "";
+          const mMode = document.createElement("span");
+          mMode.className = "s28-mini-tag";
+          mMode.textContent = isMulti ? "期間中何度でも" : "1人1回まで";
+          mBenefitRow.appendChild(mPill);
+          mBenefitRow.appendChild(mMode);
+          card.appendChild(mBenefitRow);
+
+          const mGrid = document.createElement("div");
+          mGrid.className = "s28-mobile-meta-grid";
+
+          const g1 = document.createElement("div");
+          const g1l = document.createElement("div");
+          g1l.className = "s28-mobile-meta-label";
+          g1l.textContent = "配布対象";
+          const g1v = document.createElement("div");
+          g1v.className = "s28-mobile-meta-val";
+          g1v.textContent = targetMeta.label;
+          g1.appendChild(g1l);
+          g1.appendChild(g1v);
+
+          const g2 = document.createElement("div");
+          const g2l = document.createElement("div");
+          g2l.className = "s28-mobile-meta-label";
+          g2l.textContent = "有効期限";
+          const g2v = document.createElement("div");
+          g2v.className = "s28-mobile-meta-val" + (isExpired ? " is-expired" : "");
+          g2v.textContent = c.expireDate ? `${formatSlashDate(c.expireDate)} まで` : "未設定";
+          g2.appendChild(g2l);
+          g2.appendChild(g2v);
+
+          mGrid.appendChild(g1);
+          mGrid.appendChild(g2);
+          card.appendChild(mGrid);
+
+          card.appendChild(buildUsageBlock(c));
+
+          const mActions = document.createElement("div");
+          mActions.className = "s28-mobile-card-actions";
+          const mDetail = document.createElement("button");
+          mDetail.type = "button";
+          mDetail.className = "s28-btn-secondary";
+          mDetail.textContent = "詳細・プレビュー";
+          mDetail.addEventListener("click", () => openDetailModal(c.id));
+          mActions.appendChild(mDetail);
+
+          if (st.key === "ACTIVE" || st.key === "PAUSED") {
+            const mTog = document.createElement("button");
+            mTog.type = "button";
+            mTog.className = st.key === "ACTIVE" ? "s28-btn-danger-ghost" : "s28-btn-resume";
+            mTog.textContent = st.key === "ACTIVE" ? "配布を停止" : "配布を再開";
+            mTog.addEventListener("click", () => openToggleConfirm(c.id));
+            mActions.appendChild(mTog);
+          } else {
+            mActions.classList.add("is-single");
+          }
+          card.appendChild(mActions);
+          el.mobileList.appendChild(card);
+        }
+      });
+    };
+
+    const syncAndRender = () => {
+      populateStoreFilter();
+      renderList();
+    };
+
+    el.tabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        s28FilterState.status = btn.dataset.s28Status || "ALL";
+        renderList();
+      });
+    });
+
+    if (el.keywordInput) {
+      el.keywordInput.value = s28FilterState.keyword;
+      el.keywordInput.addEventListener("input", () => {
+        s28FilterState.keyword = el.keywordInput.value;
+        renderList();
+      });
+    }
+
+    if (el.keywordClear) {
+      el.keywordClear.addEventListener("click", () => {
+        s28FilterState.keyword = "";
+        if (el.keywordInput) {
+          el.keywordInput.value = "";
+          el.keywordInput.focus();
+        }
+        renderList();
+      });
+    }
+
+    if (el.storeFilter) {
+      el.storeFilter.addEventListener("change", () => {
+        s28FilterState.store = el.storeFilter.value || "ALL";
+        renderList();
+      });
+    }
+
+    if (el.clearFiltersBtn) {
+      el.clearFiltersBtn.addEventListener("click", () => {
+        s28FilterState.status = "ALL";
+        s28FilterState.keyword = "";
+        s28FilterState.store = "ALL";
+        if (el.keywordInput) el.keywordInput.value = "";
+        if (el.storeFilter) el.storeFilter.value = "ALL";
+        renderList();
+      });
+    }
+
+    bindDialogLightDismiss(el.detailModal);
+    bindDialogLightDismiss(el.confirmModal);
+
+    if (el.detailCloseBtn && el.detailModal) {
+      el.detailCloseBtn.addEventListener("click", () => el.detailModal.close("close"));
+    }
+    if (el.detailModal) {
+      el.detailModal.addEventListener("close", () => {
+        el.detailModal.returnValue = "";
+      });
+    }
+
+    if (el.confirmCloseBtn && el.confirmModal) {
+      el.confirmCloseBtn.addEventListener("click", () => el.confirmModal.close("cancel"));
+    }
+    if (el.confirmModal) {
+      el.confirmModal.addEventListener("close", () => {
+        const action = el.confirmModal.returnValue;
+        const couponId = el.confirmModal.dataset.pendingId || "";
+        el.confirmModal.returnValue = "";
+        delete el.confirmModal.dataset.pendingId;
+        if (action === "confirm" && couponId) {
+          const res = CouponRepository.toggleCouponStatus(couponId);
+          if (res.success && res.coupon) {
+            window.MachirikuApp?.showToast?.(
+              res.coupon.status === "stopped"
+                ? `「${res.coupon.title}」の配布を停止しました`
+                : `「${res.coupon.title}」の配布を再開しました`
+            );
+            renderList();
+          } else if (res.message) {
+            window.MachirikuApp?.showToast?.(res.message);
+          }
+        }
+      });
+    }
+
+    if (typeof window !== "undefined") {
+      const storageKey = CouponRepository.getStorageKey();
+      const refreshFromStorage = () => {
+        const synced = CouponRepository.syncCoupons();
+        if (synced.changed) syncAndRender();
+      };
+      window.addEventListener("storage", (ev) => {
+        if (!storageKey || ev.key === storageKey) refreshFromStorage();
+      });
+      window.addEventListener("focus", refreshFromStorage);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") refreshFromStorage();
+      });
+    }
+
+    boundSyncManage = syncAndRender;
+    syncAndRender();
+    return true;
+  }
+
   function hydrate(screenId, params = {}) {
     switch (String(screenId || "").toLowerCase()) {
+      case "s28":
+        return hydrateManagePage(params);
       case "s29":
         return hydrateAddPage(params);
       default:

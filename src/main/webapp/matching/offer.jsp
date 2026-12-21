@@ -3,7 +3,7 @@
   <jsp:param name="title" value="事業主への出店オファー | マチリク" />
   <jsp:param name="description" value="住民需要に合う出店事業主へオーナーから直接出店を打診し、オファー履歴を管理します。" />
   <jsp:param name="pageScreenId" value="s13" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>
 
     <section id="s13-section" class="screen-view s13-view" data-screen="S13">
@@ -197,5 +197,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s13" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>

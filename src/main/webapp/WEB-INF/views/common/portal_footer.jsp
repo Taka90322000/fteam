@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261221_coupon_mvc_v2";
+    assetVersion = "20261221_coupon_mvc_v3";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -255,6 +255,7 @@
         '#r03': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
         '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
         '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action',
+        '#s28': '/jp/machiriku/servlet/coupon/CouponManage.action',
         '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action'
       };
       function checkServletRedirect() {

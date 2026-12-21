@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
@@ -218,5 +218,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
 </jsp:include>

@@ -2038,8 +2038,9 @@ window.MachirikuStore = (function() {
       }
     }
 
+    const uniqueSuffix = Math.random().toString(36).slice(2, 6);
     const newCoupon = {
-      id: "cpn-" + Date.now(),
+      id: "cpn-" + Date.now() + "-" + uniqueSuffix,
       propId: couponData.propId,
       storeName: couponData.storeName,
       title: couponData.title,
@@ -2085,6 +2086,31 @@ window.MachirikuStore = (function() {
 
     notify('coupon_create', { couponId: newCoupon.id });
     return newCoupon;
+  }
+
+  // クーポン配布停止・再開 (S28)
+  function toggleCouponStatus(couponId, nextStatus) {
+    const cpn = state.coupons.find(c => c.id === couponId);
+    if (!cpn) return { success: false, code: "NOT_FOUND", message: "クーポンが見つかりません" };
+    if (isCouponExpired(cpn)) {
+      return { success: false, code: "EXPIRED", message: "有効期限が終了しているため状態を変更できません" };
+    }
+    const isUnlimited = cpn.unlimited === true || cpn.maxLimit == null || Number(cpn.maxLimit) <= 0;
+    const limit = Number(cpn.maxLimit);
+    if (!isUnlimited && Number.isFinite(limit) && limit > 0 && (Number(cpn.usedCount) || 0) >= limit) {
+      return { success: false, code: "LIMIT_REACHED", message: "利用上限に達しているため状態を変更できません" };
+    }
+
+    const currentlyPaused = cpn.status === "stopped" || cpn.manualPaused === true;
+    const resolvedStatus = nextStatus === "active" || nextStatus === "stopped"
+      ? nextStatus
+      : (currentlyPaused ? "active" : "stopped");
+
+    cpn.status = resolvedStatus;
+    cpn.manualPaused = resolvedStatus === "stopped";
+
+    notify('coupon_status', { couponId: cpn.id, status: cpn.status });
+    return { success: true, coupon: cpn };
   }
 
   // クーポン消込・利用 (S31)
@@ -2480,6 +2506,7 @@ window.MachirikuStore = (function() {
     syncCouponsFromStorage,
     getStorageKey: () => STORAGE_KEY,
     createCoupon,
+    toggleCouponStatus,
     redeemCoupon,
     applyPrAdvertisement,
     registerProperty,

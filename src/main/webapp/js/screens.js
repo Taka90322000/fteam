@@ -113,6 +113,7 @@ window.MachirikuScreens = (function() {
     '#r03': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
     '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action',
+    '#s28': '/jp/machiriku/servlet/coupon/CouponManage.action',
     '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action'
   };
 
@@ -5238,53 +5239,936 @@ window.MachirikuScreens = (function() {
   // =========================================================================
   // S28: クーポン作成・配布管理 (STORES 仕様)
   // =========================================================================
+  // =========================================================================
+  // S28: クーポン管理 (KPI / 状態・店舗・キーワード絞り込み / 詳細・停止再開モーダル)
+  // =========================================================================
+  const s28FilterState = {
+    status: 'ALL',
+    keyword: '',
+    store: 'ALL'
+  };
+
+  function getS28TodayIso() {
+    return formatLocalIsoDate(new Date());
+  }
+
+  function isS28Unlimited(c) {
+    return Boolean(c && (c.unlimited === true || c.maxLimit == null || Number(c.maxLimit) <= 0));
+  }
+
+  function computeS28Status(c, todayIso = getS28TodayIso()) {
+    if (c.expireDate && c.expireDate < todayIso) {
+      return { key: 'ENDED', label: '期限終了', cls: 'is-ended' };
+    }
+    const unlimited = isS28Unlimited(c);
+    const maxLimit = Number(c.maxLimit);
+    if (!unlimited && Number.isFinite(maxLimit) && maxLimit > 0 && (Number(c.usedCount) || 0) >= maxLimit) {
+      return { key: 'ENDED', label: '上限終了', cls: 'is-ended' };
+    }
+    if (c.status === 'stopped' || c.manualPaused === true) {
+      return { key: 'PAUSED', label: '停止中', cls: 'is-paused' };
+    }
+    return { key: 'ACTIVE', label: '配布中', cls: 'is-active' };
+  }
+
+  function getS28TargetMeta(c, appState) {
+    if (c.targetType === 'survey_respondent') {
+      const linkedCount = (appState?.surveys || []).filter(s => s && s.rewardCouponId === c.id).length;
+      return {
+        label: '来店後アンケートの回答者',
+        sub: linkedCount > 0 ? `来店アンケートのお礼に設定中（${linkedCount}件）` : '来店アンケート画面で設定可能'
+      };
+    }
+    if (c.targetType === 'all_voters') {
+      const prop = c.propId ? store.getPropertyById(c.propId) : null;
+      const voters = Math.max(0, Number(prop?.votesCount) || 0);
+      return {
+        label: c.targetLabel || 'この空き店舗に投票した住民',
+        sub: voters > 0 ? `${voters.toLocaleString('ja-JP')}人へ一斉配布済み` : '投票住民へ配布済み'
+      };
+    }
+    return {
+      label: c.targetLabel || 'マチリク登録住民全員',
+      sub: '約1,200人へ配布済み'
+    };
+  }
+
   function renderS28() {
-    const state = store.getState();
-    const coupons = state.coupons || [];
-    if (!coupons.length) return renderEmptyState('S28', 'クーポンはまだありません', '対象物件と特典の内容を選んで、確認用のクーポンを作成できます。', '#s29', 'クーポンをつくる');
+    const homeHref = resolveScreenHref('#s01');
+    const createHref = resolveScreenHref('#s29');
 
     return `
       <section class="screen-view s28-view" data-screen="S28">
-        ${renderHeaderBanner("S28", "クーポン作成・配布管理", "出店事業主", "STORESスタイルのクーポン管理です。割引種別、対象者、有効期限、発行上限数を設定・追跡します。")}
+        <div class="s28-shell">
+          <nav class="s28-breadcrumb" aria-label="パンくずリスト">
+            <a class="s28-breadcrumb-link" href="${escapeHtml(homeHref)}">ホーム</a>
+            <span class="s28-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <span class="s28-breadcrumb-current" aria-current="page">クーポン管理</span>
+          </nav>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1.5rem;">
-          <div style="font-weight:700;">発行中クーポン: <strong>${coupons.length}</strong> 件</div>
-          <button type="button" class="btn-primary" onclick="MachirikuApp.navigate('s29')">＋ 新規クーポンを作成する</button>
-        </div>
+          <div class="s28-page-head">
+            <h1 class="s28-page-title">クーポンの管理</h1>
+            <a class="s28-btn-primary" href="${escapeHtml(createHref)}" id="s28-create-coupon-btn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              新しいクーポンをつくる
+            </a>
+          </div>
 
-        <div class="data-table-wrapper">
-          <table class="shadcn-table">
-            <thead>
-              <tr>
-                <th>クーポン名</th>
-                <th>割引内容</th>
-                <th>配布対象</th>
-                <th>発行数 / 上限</th>
-                <th>利用数</th>
-                <th>有効期限</th>
-                <th>状態</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${coupons.map(c => {
-                const unit = c.usageMode === 'multi' ? '回' : '枚';
-                return `
+          <section class="s28-kpi-grid" aria-label="クーポンの全体指標">
+            <div class="s28-kpi-card">
+              <div class="s28-kpi-label">
+                <span>配布中クーポン</span>
+                <span class="s28-kpi-live-pill" id="s28-kpi-live-pill" hidden><span class="s28-kpi-live-dot" aria-hidden="true"></span>稼働中</span>
+              </div>
+              <div class="s28-kpi-value-row">
+                <span class="s28-kpi-num" id="s28-kpi-active">0</span>
+                <span class="s28-kpi-unit">件</span>
+              </div>
+            </div>
+
+            <div class="s28-kpi-card">
+              <div class="s28-kpi-label"><span>管理クーポン総数</span></div>
+              <div class="s28-kpi-value-row">
+                <span class="s28-kpi-num" id="s28-kpi-total">0</span>
+                <span class="s28-kpi-unit">件</span>
+              </div>
+            </div>
+
+            <div class="s28-kpi-card">
+              <div class="s28-kpi-label"><span>累計利用数</span></div>
+              <div class="s28-kpi-value-row">
+                <span class="s28-kpi-num" id="s28-kpi-used">0</span>
+                <span class="s28-kpi-unit">回</span>
+              </div>
+            </div>
+
+            <div class="s28-kpi-card">
+              <div class="s28-kpi-label"><span>アンケートお礼連携</span></div>
+              <div class="s28-kpi-value-row">
+                <span class="s28-kpi-num" id="s28-kpi-survey">0</span>
+                <span class="s28-kpi-unit">件</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="s28-toolbar-panel" id="s28-toolbar-panel" aria-label="クーポンの絞り込み">
+            <div class="s28-toolbar-top">
+              <div class="s28-status-tabs" role="group" aria-label="状態で絞り込み">
+                <button type="button" class="s28-tab-btn${s28FilterState.status === 'ALL' ? ' is-active' : ''}" aria-pressed="${s28FilterState.status === 'ALL'}" data-s28-status="ALL">
+                  すべて <span class="s28-tab-count" id="s28-count-all">0</span>
+                </button>
+                <button type="button" class="s28-tab-btn${s28FilterState.status === 'ACTIVE' ? ' is-active' : ''}" aria-pressed="${s28FilterState.status === 'ACTIVE'}" data-s28-status="ACTIVE">
+                  配布中 <span class="s28-tab-count" id="s28-count-active">0</span>
+                </button>
+                <button type="button" class="s28-tab-btn${s28FilterState.status === 'PAUSED' ? ' is-active' : ''}" aria-pressed="${s28FilterState.status === 'PAUSED'}" data-s28-status="PAUSED">
+                  停止中 <span class="s28-tab-count" id="s28-count-paused">0</span>
+                </button>
+                <button type="button" class="s28-tab-btn${s28FilterState.status === 'ENDED' ? ' is-active' : ''}" aria-pressed="${s28FilterState.status === 'ENDED'}" data-s28-status="ENDED">
+                  終了 <span class="s28-tab-count" id="s28-count-ended">0</span>
+                </button>
+              </div>
+              <div class="s28-result-meta">表示中 <strong id="s28-visible-count">0</strong> 件</div>
+            </div>
+
+            <div class="s28-filter-row">
+              <div class="s28-search-field">
+                <span class="s28-search-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                </span>
+                <input type="search" id="s28-keyword-input" class="s28-search-input" value="${escapeHtml(s28FilterState.keyword)}" placeholder="クーポン名・店舗名・コードで検索" aria-label="クーポン名・店舗名・コードで検索">
+                <button type="button" id="s28-keyword-clear" class="s28-search-clear" aria-label="検索をクリア"${s28FilterState.keyword ? '' : ' hidden'}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+
+              <div class="s28-select-wrap">
+                <select id="s28-store-filter" class="s28-select-control" aria-label="店舗で絞り込み">
+                  <option value="ALL">すべての店舗</option>
+                </select>
+                <span class="s28-select-chevron" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                </span>
+              </div>
+            </div>
+          </section>
+
+          <div class="s28-table-card" id="s28-table-card" tabindex="0" role="region" aria-label="クーポン一覧">
+            <table class="s28-coupon-table">
+              <thead>
                 <tr>
-                  <td><strong>${escapeHtml(c.title)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(c.storeName)}</small></td>
-                  <td><span class="badge-status status-voting">${escapeHtml(c.discountValue)}</span></td>
-                  <td style="font-size:0.875rem;">${escapeHtml(c.targetLabel)}</td>
-                  <td><strong>${escapeHtml(c.issuedCount)}</strong> / ${c.unlimited || c.maxLimit == null || Number(c.maxLimit) <= 0 ? '上限なし' : `${escapeHtml(c.maxLimit)} ${unit}`}</td>
-                  <td><strong style="color:var(--accent-price);">${escapeHtml(c.usedCount)}</strong> ${unit}</td>
-                  <td style="font-size:0.875rem; color:var(--text-muted);">〜 ${escapeHtml(c.expireDate)}</td>
-                  <td><span class="badge-status status-opened">配布中</span></td>
+                  <th scope="col">クーポン名・店舗</th>
+                  <th scope="col">特典内容</th>
+                  <th scope="col">配布対象</th>
+                  <th scope="col">利用状況（利用先着）</th>
+                  <th scope="col">有効期限</th>
+                  <th scope="col">状態</th>
+                  <th scope="col" class="s28-th-actions">操作</th>
                 </tr>
-              `;
-              }).join("")}
-            </tbody>
-          </table>
+              </thead>
+              <tbody id="s28-coupon-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="s28-mobile-list" id="s28-mobile-list"></div>
+
+          <div class="s28-empty-state" id="s28-empty-filter" hidden>
+            <p class="s28-empty-title">条件に一致するクーポンがありません</p>
+            <p class="s28-empty-desc">絞り込み条件を解除するか、新しいクーポンを作成してください。</p>
+            <button type="button" class="s28-btn-secondary" id="s28-clear-filters-btn">絞り込みをリセット</button>
+          </div>
+
+          <div class="s28-empty-state" id="s28-empty-all" hidden>
+            <p class="s28-empty-title">クーポンはまだありません</p>
+            <p class="s28-empty-desc">対象店舗と特典の内容を選んで、最初のクーポンを作成しましょう。</p>
+            <a class="s28-btn-primary" href="${escapeHtml(createHref)}">新しいクーポンをつくる</a>
+          </div>
         </div>
+
+        <dialog class="s28-dialog" id="s28-detail-modal" closedby="any" aria-labelledby="s28-detail-modal-title">
+          <div class="s28-modal-panel">
+            <div class="s28-modal-head">
+              <h2 class="s28-modal-title" id="s28-detail-modal-title">クーポン詳細・住民側プレビュー</h2>
+              <button type="button" class="s28-modal-close" id="s28-detail-close-btn" aria-label="閉じる" autofocus>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+
+            <div class="s28-ticket">
+              <div class="s28-ticket-top">
+                <div class="s28-ticket-store" id="s28-dt-store"></div>
+                <div class="s28-ticket-benefit" id="s28-dt-benefit"></div>
+              </div>
+              <div class="s28-ticket-divider" aria-hidden="true"><div class="s28-ticket-dash"></div></div>
+              <div class="s28-ticket-body">
+                <p class="s28-ticket-title" id="s28-dt-title"></p>
+                <div class="s28-ticket-meta">
+                  <div class="s28-ticket-meta-row">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                    <span id="s28-dt-expire"></span>
+                  </div>
+                  <div class="s28-ticket-limit-note" id="s28-dt-limit-row">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                    <span id="s28-dt-limit"></span>
+                  </div>
+                  <div class="s28-ticket-cond-list" id="s28-dt-cond-tags"></div>
+                  <div class="s28-ticket-cond-note" id="s28-dt-cond-note" hidden></div>
+                </div>
+              </div>
+            </div>
+
+            <dl class="s28-detail-list" id="s28-dt-info-list"></dl>
+
+            <div class="s28-modal-footer" id="s28-dt-modal-footer"></div>
+          </div>
+        </dialog>
+
+        <dialog class="s28-dialog s28-dialog-sm" id="s28-confirm-modal" closedby="any" aria-labelledby="s28-confirm-modal-title">
+          <div class="s28-modal-panel">
+            <div class="s28-modal-head">
+              <h2 class="s28-modal-title" id="s28-confirm-modal-title">このクーポンの配布を停止しますか？</h2>
+              <button type="button" class="s28-modal-close" id="s28-confirm-close-btn" aria-label="閉じる">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <p class="s28-confirm-desc" id="s28-confirm-desc"></p>
+            <form method="dialog" class="s28-modal-footer">
+              <button type="submit" value="cancel" class="s28-btn-secondary" id="s28-confirm-cancel-btn" autofocus>キャンセル</button>
+              <button type="submit" value="confirm" class="s28-btn-primary" id="s28-confirm-ok-btn">配布を停止する</button>
+            </form>
+          </div>
+        </dialog>
       </section>
     `;
+  }
+
+  function initS28() {
+    if (typeof document === 'undefined') return;
+    const section = document.querySelector('.s28-view');
+    if (!section) return;
+
+    const el = {
+      kpiActive: document.getElementById('s28-kpi-active'),
+      kpiLivePill: document.getElementById('s28-kpi-live-pill'),
+      kpiTotal: document.getElementById('s28-kpi-total'),
+      kpiUsed: document.getElementById('s28-kpi-used'),
+      kpiSurvey: document.getElementById('s28-kpi-survey'),
+      toolbarPanel: document.getElementById('s28-toolbar-panel'),
+      countAll: document.getElementById('s28-count-all'),
+      countActive: document.getElementById('s28-count-active'),
+      countPaused: document.getElementById('s28-count-paused'),
+      countEnded: document.getElementById('s28-count-ended'),
+      visibleCount: document.getElementById('s28-visible-count'),
+      tabBtns: Array.from(section.querySelectorAll('[data-s28-status]')),
+      keywordInput: document.getElementById('s28-keyword-input'),
+      keywordClear: document.getElementById('s28-keyword-clear'),
+      storeFilter: document.getElementById('s28-store-filter'),
+      tableCard: document.getElementById('s28-table-card'),
+      tbody: document.getElementById('s28-coupon-tbody'),
+      mobileList: document.getElementById('s28-mobile-list'),
+      emptyFilter: document.getElementById('s28-empty-filter'),
+      emptyAll: document.getElementById('s28-empty-all'),
+      clearFiltersBtn: document.getElementById('s28-clear-filters-btn'),
+      detailModal: document.getElementById('s28-detail-modal'),
+      detailCloseBtn: document.getElementById('s28-detail-close-btn'),
+      dtStore: document.getElementById('s28-dt-store'),
+      dtBenefit: document.getElementById('s28-dt-benefit'),
+      dtTitle: document.getElementById('s28-dt-title'),
+      dtExpire: document.getElementById('s28-dt-expire'),
+      dtLimitRow: document.getElementById('s28-dt-limit-row'),
+      dtLimit: document.getElementById('s28-dt-limit'),
+      dtCondTags: document.getElementById('s28-dt-cond-tags'),
+      dtCondNote: document.getElementById('s28-dt-cond-note'),
+      dtInfoList: document.getElementById('s28-dt-info-list'),
+      dtModalFooter: document.getElementById('s28-dt-modal-footer'),
+      confirmModal: document.getElementById('s28-confirm-modal'),
+      confirmTitle: document.getElementById('s28-confirm-modal-title'),
+      confirmDesc: document.getElementById('s28-confirm-desc'),
+      confirmCloseBtn: document.getElementById('s28-confirm-close-btn'),
+      confirmOkBtn: document.getElementById('s28-confirm-ok-btn')
+    };
+
+    const bindDialogLightDismiss = (dialog) => {
+      if (!dialog || ('closedBy' in HTMLDialogElement.prototype)) return;
+      const isOutside = (ev) => {
+        const r = dialog.getBoundingClientRect();
+        return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (ev) => {
+        pressedOutside = isOutside(ev);
+      });
+      dialog.addEventListener('pointerup', (ev) => {
+        if (pressedOutside && isOutside(ev)) dialog.close('cancel');
+      });
+    };
+
+    const populateStoreFilter = () => {
+      if (!el.storeFilter) return;
+      const coupons = store.getState().coupons || [];
+      const stores = Array.from(new Set(coupons.map(c => c.storeName).filter(Boolean)));
+      if (s28FilterState.store !== 'ALL' && !stores.includes(s28FilterState.store)) {
+        s28FilterState.store = 'ALL';
+      }
+      el.storeFilter.replaceChildren();
+      const allOpt = document.createElement('option');
+      allOpt.value = 'ALL';
+      allOpt.textContent = 'すべての店舗';
+      el.storeFilter.appendChild(allOpt);
+      stores.forEach(s => {
+        const opt = document.createElement('option');
+        opt.value = s;
+        opt.textContent = s;
+        el.storeFilter.appendChild(opt);
+      });
+      el.storeFilter.value = s28FilterState.store;
+    };
+
+    const buildUsageBlock = (c) => {
+      const unit = getCouponLimitUnit(c.usageMode);
+      const unlimited = isS28Unlimited(c);
+      const used = Math.max(0, Number(c.usedCount) || 0);
+      const maxLimit = unlimited ? null : Math.floor(Number(c.maxLimit));
+
+      const wrap = document.createElement('div');
+      wrap.className = 's28-usage-cell';
+
+      const nums = document.createElement('div');
+      nums.className = 's28-usage-nums';
+      const strong = document.createElement('strong');
+      strong.textContent = `${used.toLocaleString('ja-JP')}${unit}`;
+      const cap = document.createElement('span');
+      cap.className = 's28-usage-cap';
+      cap.textContent = unlimited ? '/ 上限なし' : `/ ${maxLimit.toLocaleString('ja-JP')}${unit}`;
+      nums.appendChild(strong);
+      nums.appendChild(cap);
+      wrap.appendChild(nums);
+
+      if (!unlimited && maxLimit > 0) {
+        const pct = Math.min(100, Math.round((used / maxLimit) * 100));
+        const track = document.createElement('div');
+        track.className = 's28-progress-track';
+        const fill = document.createElement('div');
+        fill.className = 's28-progress-fill' + (pct >= 100 ? ' is-full' : (pct >= 80 ? ' is-high' : ''));
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        wrap.appendChild(track);
+
+        const caption = document.createElement('div');
+        caption.className = 's28-usage-caption';
+        caption.textContent = pct >= 100
+          ? '上限到達'
+          : `残り ${Math.max(0, maxLimit - used).toLocaleString('ja-JP')}${unit}（${pct}%消化）`;
+        wrap.appendChild(caption);
+      } else {
+        const caption = document.createElement('div');
+        caption.className = 's28-usage-caption';
+        caption.textContent = '利用上限なし';
+        wrap.appendChild(caption);
+      }
+
+      return wrap;
+    };
+
+    const fallbackCopy = (text) => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+    };
+
+    const copyText = (text, triggerBtn) => {
+      const onCopied = () => {
+        MachirikuApp.showToast(`クーポン番号「${text}」をコピーしました`);
+        if (triggerBtn) {
+          clearTimeout(triggerBtn._copyTimer);
+          triggerBtn.textContent = 'コピー済み';
+          triggerBtn.classList.add('is-copied');
+          triggerBtn._copyTimer = setTimeout(() => {
+            triggerBtn.textContent = 'コピー';
+            triggerBtn.classList.remove('is-copied');
+          }, 1600);
+        }
+      };
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text)
+          .then(onCopied)
+          .catch(() => { fallbackCopy(text); onCopied(); });
+      } else {
+        fallbackCopy(text);
+        onCopied();
+      }
+    };
+
+    const openToggleConfirm = (couponId) => {
+      const c = (store.getState().coupons || []).find(item => item.id === couponId);
+      if (!c || !el.confirmModal) return;
+      const st = computeS28Status(c);
+      if (st.key === 'ENDED') return;
+      const pausing = st.key === 'ACTIVE';
+      el.confirmModal.dataset.pendingId = couponId;
+
+      if (el.confirmTitle) {
+        el.confirmTitle.textContent = pausing
+          ? 'このクーポンの配布を停止しますか？'
+          : 'このクーポンの配布を再開しますか？';
+      }
+      if (el.confirmDesc) {
+        el.confirmDesc.textContent = pausing
+          ? `「${c.title}」を停止すると、住民は店頭でこのクーポンを利用できなくなります（アンケートのお礼付与も一時停止されます）。後からいつでも再開できます。`
+          : `「${c.title}」を再開すると、有効期限内・上限内の範囲で再び利用可能になります。`;
+      }
+      if (el.confirmOkBtn) {
+        el.confirmOkBtn.textContent = pausing ? '配布を停止する' : '配布を再開する';
+        el.confirmOkBtn.classList.toggle('is-danger', pausing);
+      }
+      if (typeof el.confirmModal.showModal === 'function') {
+        el.confirmModal.returnValue = '';
+        el.confirmModal.showModal();
+      }
+    };
+
+    const openDetailModal = (couponId) => {
+      const appState = store.getState();
+      const c = (appState.coupons || []).find(item => item.id === couponId);
+      if (!c || !el.detailModal) return;
+      const st = computeS28Status(c);
+      const unit = getCouponLimitUnit(c.usageMode);
+      const unlimited = isS28Unlimited(c);
+      const targetMeta = getS28TargetMeta(c, appState);
+      const rules = Array.isArray(c.rules) ? c.rules.filter(Boolean) : [];
+      const minSpendNum = Number(c.minSpend);
+      const hasMinSpend = c.minSpend !== null && c.minSpend !== undefined && String(c.minSpend).trim() !== '' && Number.isFinite(minSpendNum) && minSpendNum > 0;
+      const conditionNote = c.conditionNote ? String(c.conditionNote).trim() : '';
+
+      if (el.dtStore) el.dtStore.textContent = c.storeName || '';
+      if (el.dtBenefit) el.dtBenefit.textContent = c.discountValue || '';
+      if (el.dtTitle) el.dtTitle.textContent = c.title || '';
+      if (el.dtExpire) el.dtExpire.textContent = formatCouponJpDate(c.expireDate);
+
+      if (el.dtLimitRow && el.dtLimit) {
+        if (!unlimited && Number(c.maxLimit) > 0) {
+          el.dtLimit.textContent = `利用先着${Math.floor(Number(c.maxLimit)).toLocaleString('ja-JP')}${unit}（利用順・上限到達で終了）`;
+          el.dtLimitRow.hidden = false;
+        } else {
+          el.dtLimitRow.hidden = true;
+        }
+      }
+
+      if (el.dtCondTags) {
+        el.dtCondTags.replaceChildren();
+        const modePill = document.createElement('span');
+        modePill.className = 's28-ticket-cond-pill is-sys';
+        modePill.textContent = c.usageMode === 'multi' ? '期間中何度でも可' : '1人1回まで';
+        el.dtCondTags.appendChild(modePill);
+
+        if (hasMinSpend) {
+          const sp = document.createElement('span');
+          sp.className = 's28-ticket-cond-pill';
+          sp.textContent = `お会計${Math.floor(minSpendNum).toLocaleString('ja-JP')}円以上`;
+          el.dtCondTags.appendChild(sp);
+        }
+        rules.forEach(r => {
+          const p = document.createElement('span');
+          p.className = 's28-ticket-cond-pill';
+          p.textContent = r;
+          el.dtCondTags.appendChild(p);
+        });
+      }
+
+      if (el.dtCondNote) {
+        if (conditionNote) {
+          el.dtCondNote.textContent = `※ ${conditionNote}`;
+          el.dtCondNote.hidden = false;
+        } else {
+          el.dtCondNote.textContent = '';
+          el.dtCondNote.hidden = true;
+        }
+      }
+
+      if (el.dtInfoList) {
+        el.dtInfoList.replaceChildren();
+        const staffRuleText = rules.length
+          ? rules.join(' / ')
+          : (!hasMinSpend && !conditionNote && c.condition ? c.condition : '指定なし');
+        const rows = [
+          ['状態', st.label],
+          ['配布対象', `${targetMeta.label}（${targetMeta.sub}）`],
+          ['利用状況', unlimited
+            ? `${Math.max(0, Number(c.usedCount) || 0).toLocaleString('ja-JP')}${unit} / 上限なし`
+            : `${Math.max(0, Number(c.usedCount) || 0).toLocaleString('ja-JP')} / ${Math.floor(Number(c.maxLimit)).toLocaleString('ja-JP')}${unit}（利用先着）`],
+          ['最低利用金額', hasMinSpend ? `お会計${Math.floor(minSpendNum).toLocaleString('ja-JP')}円以上` : '指定なし'],
+          ['店頭確認ルール', staffRuleText]
+        ];
+        if (conditionNote) rows.push(['その他の補足', conditionNote]);
+
+        rows.forEach(([k, v]) => {
+          const row = document.createElement('div');
+          row.className = 's28-detail-row';
+          const ke = document.createElement('dt');
+          ke.className = 's28-detail-key';
+          ke.textContent = k;
+          const ve = document.createElement('dd');
+          ve.className = 's28-detail-val';
+          ve.textContent = v;
+          row.appendChild(ke);
+          row.appendChild(ve);
+          el.dtInfoList.appendChild(row);
+        });
+
+        const codeRow = document.createElement('div');
+        codeRow.className = 's28-detail-row';
+        const ck = document.createElement('dt');
+        ck.className = 's28-detail-key';
+        ck.textContent = 'クーポン番号';
+        const cv = document.createElement('dd');
+        cv.className = 's28-code-copy-wrap';
+        const mono = document.createElement('span');
+        mono.className = 's28-code-mono';
+        mono.textContent = c.code || '-';
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 's28-copy-mini-btn';
+        copyBtn.textContent = 'コピー';
+        copyBtn.addEventListener('click', () => copyText(c.code || '', copyBtn));
+        cv.appendChild(mono);
+        cv.appendChild(copyBtn);
+        codeRow.appendChild(ck);
+        codeRow.appendChild(cv);
+        el.dtInfoList.appendChild(codeRow);
+      }
+
+      if (el.dtModalFooter) {
+        el.dtModalFooter.replaceChildren();
+        if (st.key === 'ACTIVE' || st.key === 'PAUSED') {
+          const togBtn = document.createElement('button');
+          togBtn.type = 'button';
+          togBtn.className = st.key === 'ACTIVE' ? 's28-btn-danger-ghost' : 's28-btn-resume';
+          togBtn.textContent = st.key === 'ACTIVE' ? '配布を停止する' : '配布を再開する';
+          togBtn.addEventListener('click', () => {
+            el.detailModal.close('toggle');
+            openToggleConfirm(c.id);
+          });
+          el.dtModalFooter.appendChild(togBtn);
+        }
+
+        const closeForm = document.createElement('form');
+        closeForm.method = 'dialog';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'submit';
+        closeBtn.value = 'close';
+        closeBtn.className = 's28-btn-secondary';
+        closeBtn.textContent = '閉じる';
+        closeForm.appendChild(closeBtn);
+        el.dtModalFooter.appendChild(closeForm);
+      }
+
+      if (typeof el.detailModal.showModal === 'function') {
+        el.detailModal.returnValue = '';
+        el.detailModal.showModal();
+      }
+    };
+
+    const renderList = () => {
+      const appState = store.getState();
+      const coupons = appState.coupons || [];
+      const todayIso = getS28TodayIso();
+
+      let active = 0;
+      let paused = 0;
+      let ended = 0;
+      let totalUsed = 0;
+      let surveyLinked = 0;
+
+      coupons.forEach(c => {
+        const st = computeS28Status(c, todayIso);
+        if (st.key === 'ACTIVE') active++;
+        else if (st.key === 'PAUSED') paused++;
+        else ended++;
+        totalUsed += Math.max(0, Number(c.usedCount) || 0);
+        if (c.targetType === 'survey_respondent' && st.key === 'ACTIVE') surveyLinked++;
+      });
+
+      if (el.kpiActive) el.kpiActive.textContent = String(active);
+      if (el.kpiLivePill) el.kpiLivePill.hidden = active === 0;
+      if (el.kpiTotal) el.kpiTotal.textContent = String(coupons.length);
+      if (el.kpiUsed) el.kpiUsed.textContent = totalUsed.toLocaleString('ja-JP');
+      if (el.kpiSurvey) el.kpiSurvey.textContent = String(surveyLinked);
+
+      if (el.countAll) el.countAll.textContent = String(coupons.length);
+      if (el.countActive) el.countActive.textContent = String(active);
+      if (el.countPaused) el.countPaused.textContent = String(paused);
+      if (el.countEnded) el.countEnded.textContent = String(ended);
+
+      el.tabBtns.forEach(btn => {
+        const isAct = btn.dataset.s28Status === s28FilterState.status;
+        btn.classList.toggle('is-active', isAct);
+        btn.setAttribute('aria-pressed', String(isAct));
+      });
+
+      if (el.keywordClear) el.keywordClear.hidden = !s28FilterState.keyword;
+
+      if (!coupons.length) {
+        if (el.toolbarPanel) el.toolbarPanel.hidden = true;
+        if (el.tableCard) el.tableCard.hidden = true;
+        if (el.mobileList) el.mobileList.hidden = true;
+        if (el.emptyFilter) el.emptyFilter.hidden = true;
+        if (el.emptyAll) el.emptyAll.hidden = false;
+        return;
+      }
+
+      if (el.toolbarPanel) el.toolbarPanel.hidden = false;
+      if (el.emptyAll) el.emptyAll.hidden = true;
+
+      const kw = s28FilterState.keyword.trim().toLowerCase();
+      const filtered = coupons.filter(c => {
+        const st = computeS28Status(c, todayIso);
+        if (s28FilterState.status !== 'ALL' && st.key !== s28FilterState.status) return false;
+        if (s28FilterState.store !== 'ALL' && c.storeName !== s28FilterState.store) return false;
+        if (kw) {
+          const hay = `${c.title || ''} ${c.storeName || ''} ${c.code || ''} ${c.discountValue || ''}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+
+      if (el.visibleCount) el.visibleCount.textContent = String(filtered.length);
+      if (el.tbody) el.tbody.replaceChildren();
+      if (el.mobileList) el.mobileList.replaceChildren();
+
+      if (!filtered.length) {
+        if (el.tableCard) el.tableCard.hidden = true;
+        if (el.mobileList) el.mobileList.hidden = true;
+        if (el.emptyFilter) el.emptyFilter.hidden = false;
+        return;
+      }
+
+      if (el.tableCard) el.tableCard.hidden = false;
+      if (el.mobileList) el.mobileList.hidden = false;
+      if (el.emptyFilter) el.emptyFilter.hidden = true;
+
+      filtered.forEach(c => {
+        const st = computeS28Status(c, todayIso);
+        const targetMeta = getS28TargetMeta(c, appState);
+        const isExpired = Boolean(c.expireDate && c.expireDate < todayIso);
+        const isMulti = c.usageMode === 'multi';
+
+        // Desktop table row
+        if (el.tbody) {
+          const tr = document.createElement('tr');
+
+          const td1 = document.createElement('td');
+          const titleBtn = document.createElement('button');
+          titleBtn.type = 'button';
+          titleBtn.className = 's28-cpn-title-btn';
+          titleBtn.textContent = c.title || '';
+          titleBtn.addEventListener('click', () => openDetailModal(c.id));
+          td1.appendChild(titleBtn);
+
+          const subRow = document.createElement('div');
+          subRow.className = 's28-cpn-sub-row';
+          const storeSpan = document.createElement('span');
+          storeSpan.textContent = c.storeName || '';
+          const modeTag = document.createElement('span');
+          modeTag.className = 's28-mini-tag';
+          modeTag.textContent = isMulti ? '何度でも' : '1人1回';
+          subRow.appendChild(storeSpan);
+          subRow.appendChild(modeTag);
+          td1.appendChild(subRow);
+          tr.appendChild(td1);
+
+          const td2 = document.createElement('td');
+          const pill = document.createElement('span');
+          pill.className = 's28-benefit-pill';
+          pill.textContent = c.discountValue || '';
+          td2.appendChild(pill);
+          tr.appendChild(td2);
+
+          const td3 = document.createElement('td');
+          const tMain = document.createElement('div');
+          tMain.className = 's28-target-main';
+          tMain.textContent = targetMeta.label;
+          const tSub = document.createElement('div');
+          tSub.className = 's28-target-sub';
+          tSub.textContent = targetMeta.sub;
+          td3.appendChild(tMain);
+          td3.appendChild(tSub);
+          tr.appendChild(td3);
+
+          const td4 = document.createElement('td');
+          td4.appendChild(buildUsageBlock(c));
+          tr.appendChild(td4);
+
+          const td5 = document.createElement('td');
+          const expSpan = document.createElement('span');
+          expSpan.className = 's28-expire-date' + (isExpired ? ' is-expired' : '');
+          expSpan.textContent = c.expireDate ? `${formatCouponSlashDate(c.expireDate)} まで` : '未設定';
+          td5.appendChild(expSpan);
+          tr.appendChild(td5);
+
+          const td6 = document.createElement('td');
+          const stBadge = document.createElement('span');
+          stBadge.className = `s28-status-badge ${st.cls}`;
+          stBadge.textContent = st.label;
+          td6.appendChild(stBadge);
+          tr.appendChild(td6);
+
+          const td7 = document.createElement('td');
+          const actions = document.createElement('div');
+          actions.className = 's28-row-actions';
+
+          const detailBtn = document.createElement('button');
+          detailBtn.type = 'button';
+          detailBtn.className = 's28-btn-secondary';
+          detailBtn.textContent = '詳細';
+          detailBtn.addEventListener('click', () => openDetailModal(c.id));
+          actions.appendChild(detailBtn);
+
+          if (st.key === 'ACTIVE') {
+            const stopBtn = document.createElement('button');
+            stopBtn.type = 'button';
+            stopBtn.className = 's28-btn-danger-ghost';
+            stopBtn.textContent = '停止';
+            stopBtn.addEventListener('click', () => openToggleConfirm(c.id));
+            actions.appendChild(stopBtn);
+          } else if (st.key === 'PAUSED') {
+            const resumeBtn = document.createElement('button');
+            resumeBtn.type = 'button';
+            resumeBtn.className = 's28-btn-resume';
+            resumeBtn.textContent = '再開';
+            resumeBtn.addEventListener('click', () => openToggleConfirm(c.id));
+            actions.appendChild(resumeBtn);
+          }
+
+          td7.appendChild(actions);
+          tr.appendChild(td7);
+          el.tbody.appendChild(tr);
+        }
+
+        // Mobile card
+        if (el.mobileList) {
+          const card = document.createElement('article');
+          card.className = 's28-mobile-card';
+
+          const mHead = document.createElement('div');
+          mHead.className = 's28-mobile-card-head';
+          const mLeft = document.createElement('div');
+          mLeft.className = 's28-mobile-card-title-wrap';
+          const mTitle = document.createElement('button');
+          mTitle.type = 'button';
+          mTitle.className = 's28-cpn-title-btn';
+          mTitle.textContent = c.title || '';
+          mTitle.addEventListener('click', () => openDetailModal(c.id));
+          const mStore = document.createElement('div');
+          mStore.className = 's28-cpn-sub-row';
+          mStore.textContent = c.storeName || '';
+          mLeft.appendChild(mTitle);
+          mLeft.appendChild(mStore);
+
+          const mStatus = document.createElement('span');
+          mStatus.className = `s28-status-badge ${st.cls}`;
+          mStatus.textContent = st.label;
+          mHead.appendChild(mLeft);
+          mHead.appendChild(mStatus);
+          card.appendChild(mHead);
+
+          const mBenefitRow = document.createElement('div');
+          mBenefitRow.className = 's28-mobile-benefit-row';
+          const mPill = document.createElement('span');
+          mPill.className = 's28-benefit-pill';
+          mPill.textContent = c.discountValue || '';
+          const mMode = document.createElement('span');
+          mMode.className = 's28-mini-tag';
+          mMode.textContent = isMulti ? '期間中何度でも' : '1人1回まで';
+          mBenefitRow.appendChild(mPill);
+          mBenefitRow.appendChild(mMode);
+          card.appendChild(mBenefitRow);
+
+          const mGrid = document.createElement('div');
+          mGrid.className = 's28-mobile-meta-grid';
+
+          const g1 = document.createElement('div');
+          const g1l = document.createElement('div');
+          g1l.className = 's28-mobile-meta-label';
+          g1l.textContent = '配布対象';
+          const g1v = document.createElement('div');
+          g1v.className = 's28-mobile-meta-val';
+          g1v.textContent = targetMeta.label;
+          g1.appendChild(g1l);
+          g1.appendChild(g1v);
+
+          const g2 = document.createElement('div');
+          const g2l = document.createElement('div');
+          g2l.className = 's28-mobile-meta-label';
+          g2l.textContent = '有効期限';
+          const g2v = document.createElement('div');
+          g2v.className = 's28-mobile-meta-val' + (isExpired ? ' is-expired' : '');
+          g2v.textContent = c.expireDate ? `${formatCouponSlashDate(c.expireDate)} まで` : '未設定';
+          g2.appendChild(g2l);
+          g2.appendChild(g2v);
+
+          mGrid.appendChild(g1);
+          mGrid.appendChild(g2);
+          card.appendChild(mGrid);
+
+          card.appendChild(buildUsageBlock(c));
+
+          const mActions = document.createElement('div');
+          mActions.className = 's28-mobile-card-actions';
+          const mDetail = document.createElement('button');
+          mDetail.type = 'button';
+          mDetail.className = 's28-btn-secondary';
+          mDetail.textContent = '詳細・プレビュー';
+          mDetail.addEventListener('click', () => openDetailModal(c.id));
+          mActions.appendChild(mDetail);
+
+          if (st.key === 'ACTIVE' || st.key === 'PAUSED') {
+            const mTog = document.createElement('button');
+            mTog.type = 'button';
+            mTog.className = st.key === 'ACTIVE' ? 's28-btn-danger-ghost' : 's28-btn-resume';
+            mTog.textContent = st.key === 'ACTIVE' ? '配布を停止' : '配布を再開';
+            mTog.addEventListener('click', () => openToggleConfirm(c.id));
+            mActions.appendChild(mTog);
+          } else {
+            mActions.classList.add('is-single');
+          }
+          card.appendChild(mActions);
+          el.mobileList.appendChild(card);
+        }
+      });
+    };
+
+    // Always refresh dropdown options and rendered rows on re-entry
+    populateStoreFilter();
+    renderList();
+
+    if (section.dataset.s28Bound === 'true') return;
+    section.dataset.s28Bound = 'true';
+
+    el.tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        s28FilterState.status = btn.dataset.s28Status || 'ALL';
+        renderList();
+      });
+    });
+
+    if (el.keywordInput) {
+      el.keywordInput.addEventListener('input', () => {
+        s28FilterState.keyword = el.keywordInput.value;
+        renderList();
+      });
+    }
+
+    if (el.keywordClear) {
+      el.keywordClear.addEventListener('click', () => {
+        s28FilterState.keyword = '';
+        if (el.keywordInput) {
+          el.keywordInput.value = '';
+          el.keywordInput.focus();
+        }
+        renderList();
+      });
+    }
+
+    if (el.storeFilter) {
+      el.storeFilter.addEventListener('change', () => {
+        s28FilterState.store = el.storeFilter.value || 'ALL';
+        renderList();
+      });
+    }
+
+    if (el.clearFiltersBtn) {
+      el.clearFiltersBtn.addEventListener('click', () => {
+        s28FilterState.status = 'ALL';
+        s28FilterState.keyword = '';
+        s28FilterState.store = 'ALL';
+        if (el.keywordInput) el.keywordInput.value = '';
+        if (el.storeFilter) el.storeFilter.value = 'ALL';
+        renderList();
+      });
+    }
+
+    bindDialogLightDismiss(el.detailModal);
+    bindDialogLightDismiss(el.confirmModal);
+
+    if (el.detailCloseBtn && el.detailModal) {
+      el.detailCloseBtn.addEventListener('click', () => el.detailModal.close('close'));
+    }
+    if (el.detailModal) {
+      el.detailModal.addEventListener('close', () => {
+        el.detailModal.returnValue = '';
+      });
+    }
+
+    if (el.confirmCloseBtn && el.confirmModal) {
+      el.confirmCloseBtn.addEventListener('click', () => el.confirmModal.close('cancel'));
+    }
+    if (el.confirmModal) {
+      el.confirmModal.addEventListener('close', () => {
+        const action = el.confirmModal.returnValue;
+        const couponId = el.confirmModal.dataset.pendingId || '';
+        el.confirmModal.returnValue = '';
+        delete el.confirmModal.dataset.pendingId;
+        if (action === 'confirm' && couponId) {
+          const res = store.toggleCouponStatus(couponId);
+          if (res.success && res.coupon) {
+            MachirikuApp.showToast(
+              res.coupon.status === 'stopped'
+                ? `「${res.coupon.title}」の配布を停止しました`
+                : `「${res.coupon.title}」の配布を再開しました`
+            );
+            renderList();
+          } else if (res.message) {
+            MachirikuApp.showToast(res.message);
+          }
+        }
+      });
+    }
   }
 
   // =========================================================================
@@ -6550,9 +7434,10 @@ window.MachirikuScreens = (function() {
         ` : `
           <div class="coupons-grid">
             ${myCoupons.map(c => {
+              const isStopped = c.status === 'stopped' || c.manualPaused === true;
               const isSingleUsed = c.usageMode !== 'multi' && c.isUsedByCurrentUser;
               return `
-              <div class="coupon-ticket-card">
+              <div class="coupon-ticket-card${isStopped ? ' is-stopped' : ''}">
                 <div class="coupon-ticket-left">
                   <div style="font-size:0.875rem; font-weight:700;">マチリク限定</div>
                   <div class="coupon-discount-val">${escapeHtml(c.discountValue)}</div>
@@ -6562,12 +7447,12 @@ window.MachirikuScreens = (function() {
                 <div class="coupon-ticket-right">
                   <div>
                     <h4 class="coupon-title"><a href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${escapeHtml(c.title)}</a></h4>
-                    <div class="coupon-store-name">${escapeHtml(c.storeName)}</div>
+                    <div class="coupon-store-name">${escapeHtml(c.storeName)}${isStopped ? ' <span class="coupon-stopped-pill">利用停止中</span>' : ''}</div>
                     <div style="font-size:0.875rem; color:var(--text-muted);">条件: ${escapeHtml(c.condition)}</div>
                   </div>
                   <div class="coupon-ticket-footer">
                     <span class="coupon-ticket-expire">期限: 〜${escapeHtml(c.expireDate)}</span>
-                    <a class="btn-secondary coupon-ticket-cta" href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${isSingleUsed ? '利用済みの内容' : '店頭で使う'}</a>
+                    <a class="btn-secondary coupon-ticket-cta" href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${isSingleUsed ? '利用済みの内容' : (isStopped ? '詳細を見る' : '店頭で使う')}</a>
                   </div>
                 </div>
               </div>
@@ -6588,6 +7473,7 @@ window.MachirikuScreens = (function() {
     const coupon = state.coupons.find(c => c.id === couponId) || state.coupons[0];
     if (!coupon) return renderEmptyState('S31', "クーポンが見つかりません", "受け取ったクーポンの一覧を確認してください。", "#s30", "クーポン一覧へ");
     const isMulti = coupon.usageMode === 'multi';
+    const isStopped = coupon.status === 'stopped' || coupon.manualPaused === true;
     const isUsed = !isMulti && coupon.isUsedByCurrentUser;
     const limitNum = Number(coupon.maxLimit);
     const isLimitReached = !coupon.unlimited && Number.isFinite(limitNum) && limitNum > 0 && (Number(coupon.usedCount) || 0) >= limitNum;
@@ -6619,6 +7505,10 @@ window.MachirikuScreens = (function() {
           ${isUsed ? `
             <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
               このクーポンはご利用済みです（${escapeHtml(coupon.redeemedAt || '利用完了')}）
+            </div>
+          ` : isStopped ? `
+            <div style="color:#92400e; background:#fef3c7; border:1px solid #fcd34d; border-radius:8px; padding:0.75rem 1rem; font-weight:700; font-size:0.9375rem; margin-top:1rem;">
+              このクーポンは現在利用停止中のためご利用いただけません
             </div>
           ` : isLimitReached ? `
             <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
@@ -8258,6 +9148,7 @@ window.MachirikuScreens = (function() {
     setRating,
     handleSurveyResponseSubmit,
     handleCreateCouponSubmit,
+    initS28,
     initS29,
     handleRedeemCoupon,
     handleApplyPr,
