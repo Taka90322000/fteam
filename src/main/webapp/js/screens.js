@@ -112,7 +112,8 @@ window.MachirikuScreens = (function() {
     '#s26': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     '#r03': '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
-    '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action'
+    '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action',
+    '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action'
   };
 
   function resolveScreenHref(rawHash) {
@@ -5265,17 +5266,20 @@ window.MachirikuScreens = (function() {
               </tr>
             </thead>
             <tbody>
-              ${coupons.map(c => `
+              ${coupons.map(c => {
+                const unit = c.usageMode === 'multi' ? '回' : '枚';
+                return `
                 <tr>
-                  <td><strong>${c.title}</strong><br><small style="color:var(--text-muted);">${c.storeName}</small></td>
-                  <td><span class="badge-status status-voting">${c.discountValue}</span></td>
-                  <td style="font-size:0.875rem;">${c.targetLabel}</td>
-                  <td><strong>${c.issuedCount}</strong> / ${c.maxLimit} 枚</td>
-                  <td><strong style="color:var(--accent-price);">${c.usedCount}</strong> 枚</td>
-                  <td style="font-size:0.875rem; color:var(--text-muted);">〜 ${c.expireDate}</td>
+                  <td><strong>${escapeHtml(c.title)}</strong><br><small style="color:var(--text-muted);">${escapeHtml(c.storeName)}</small></td>
+                  <td><span class="badge-status status-voting">${escapeHtml(c.discountValue)}</span></td>
+                  <td style="font-size:0.875rem;">${escapeHtml(c.targetLabel)}</td>
+                  <td><strong>${escapeHtml(c.issuedCount)}</strong> / ${c.unlimited || c.maxLimit == null || Number(c.maxLimit) <= 0 ? '上限なし' : `${escapeHtml(c.maxLimit)} ${unit}`}</td>
+                  <td><strong style="color:var(--accent-price);">${escapeHtml(c.usedCount)}</strong> ${unit}</td>
+                  <td style="font-size:0.875rem; color:var(--text-muted);">〜 ${escapeHtml(c.expireDate)}</td>
                   <td><span class="badge-status status-opened">配布中</span></td>
                 </tr>
-              `).join("")}
+              `;
+              }).join("")}
             </tbody>
           </table>
         </div>
@@ -5284,75 +5288,1243 @@ window.MachirikuScreens = (function() {
   }
 
   // =========================================================================
-  // S29: クーポン設定 (STORES 仕様)
+  // S29: クーポンをつくる (2カラム作成フォーム + リアルタイムプレビュー)
   // =========================================================================
+  const S29_BENEFIT_PRESETS = {
+    percent: [
+      { label: '5% OFF', value: '5' },
+      { label: '10% OFF', value: '10' },
+      { label: '15% OFF', value: '15' },
+      { label: '20% OFF', value: '20' }
+    ],
+    amount: [
+      { label: '100円引き', value: '100' },
+      { label: '300円引き', value: '300' },
+      { label: '500円引き', value: '500' },
+      { label: '1,000円引き', value: '1000' }
+    ],
+    service: [
+      { label: 'ドリンク1杯無料', value: 'ドリンク1杯無料' },
+      { label: 'ミニデザート進呈', value: 'ミニデザート進呈' },
+      { label: 'トッピング1品無料', value: 'トッピング1品無料' }
+    ]
+  };
+
+  const S29_RULE_OPTIONS = [
+    { value: '他クーポン併用不可', defaultChecked: true },
+    { value: '店内飲食限定', defaultChecked: false },
+    { value: '平日限定', defaultChecked: false },
+    { value: 'ランチ限定', defaultChecked: false },
+    { value: '1グループ1枚まで', defaultChecked: false }
+  ];
+
+  function formatLocalIsoDate(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function addMonthsLocalIso(baseDate, months) {
+    const totalMonths = baseDate.getMonth() + months;
+    const year = baseDate.getFullYear() + Math.floor(totalMonths / 12);
+    const month = ((totalMonths % 12) + 12) % 12;
+    const maxDay = new Date(year, month + 1, 0).getDate();
+    const day = Math.min(baseDate.getDate(), maxDay);
+    return formatLocalIsoDate(new Date(year, month, day));
+  }
+
+  function formatCouponJpDate(iso) {
+    if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '期限未設定';
+    const [y, m, d] = iso.split('-').map(Number);
+    return `${y}年${m}月${d}日まで有効`;
+  }
+
+  function formatCouponSlashDate(iso) {
+    return iso ? iso.replace(/-/g, '/') : '未設定';
+  }
+
+  function getCouponLimitUnit(usageMode) {
+    return usageMode === 'multi' ? '回' : '枚';
+  }
+
+  function resolveCouponStoreName(prop, appState) {
+    if (!prop) return '';
+    const openingPlan = (appState?.openingPlans || []).find(pl => pl && pl.propId === prop.id && String(pl.storeName || '').trim());
+    const relatedSurvey = (appState?.surveys || []).find(s => s && s.propId === prop.id && String(s.storeName || '').trim());
+    const relatedCoupon = (appState?.coupons || []).find(c => c && c.propId === prop.id && String(c.storeName || '').trim());
+    const name = String(
+      prop.storePlan?.storeName ||
+      openingPlan?.storeName ||
+      prop.contractedStoreName ||
+      relatedSurvey?.storeName ||
+      relatedCoupon?.storeName ||
+      ''
+    ).trim();
+    if (!name || name === prop.title) return '';
+    return name;
+  }
+
+  function getCouponPropertyMeta(prop, appState) {
+    if (!prop) return { id: '', title: '対象店舗未設定', storeName: '店舗名未設定', voters: 0, optionLabel: '対象店舗未設定' };
+    const storeName = resolveCouponStoreName(prop, appState);
+    const voters = Math.max(0, Number(prop.votesCount) || 0);
+    const displayStoreName = storeName || prop.title || '店舗名未設定';
+    const optionLabel = storeName ? `${storeName}（${prop.title}）` : prop.title;
+    return {
+      id: prop.id,
+      title: prop.title,
+      storeName: displayStoreName,
+      hasStoreName: Boolean(storeName),
+      voters,
+      optionLabel
+    };
+  }
+
+  function getCouponStoreMetas(appState) {
+    const properties = store.getProperties() || [];
+    const seen = new Set();
+    const list = [];
+    properties.forEach(p => {
+      if (!p || !p.id || seen.has(p.id)) return;
+      const storeName = resolveCouponStoreName(p, appState);
+      if (!storeName) return;
+      seen.add(p.id);
+      list.push({
+        id: p.id,
+        title: p.title,
+        storeName,
+        hasStoreName: true,
+        voters: Math.max(0, Number(p.votesCount) || 0),
+        optionLabel: `${storeName}（${p.title}）`
+      });
+    });
+    return list;
+  }
+
+  function formatS29Benefit(type, rawValue) {
+    const raw = String(rawValue ?? '').trim();
+    if (!raw) return '';
+    if (type === 'percent') return `${raw}% OFF`;
+    if (type === 'amount') {
+      const num = Number(raw);
+      return Number.isFinite(num) && num > 0 ? `${num.toLocaleString('ja-JP')}円引き` : `${raw}円引き`;
+    }
+    return raw;
+  }
+
   function renderS29() {
-    const properties = store.getProperties();
+    const appState = store.getState();
+    const propMetas = getCouponStoreMetas(appState);
+    const firstProp = propMetas[0] || { id: '', storeName: '出店店舗が未登録です', voters: 0 };
+    const today = new Date();
+    const todayIso = formatLocalIsoDate(today);
+    const defaultExpireIso = addMonthsLocalIso(today, 1);
+
+    const homeHref = resolveScreenHref('#s01');
+    const manageHref = resolveScreenHref('#s28');
+
     return `
       <section class="screen-view s29-view" data-screen="S29">
-        ${renderHeaderBanner("S29", "新規クーポン条件設定", "出店事業主", "クーポンの割引種別、対象顧客、上限数を設定します。", [{ label: "クーポン管理", hash: "#s28" }])}
+        <div class="s29-shell">
+          <nav class="s29-breadcrumb" aria-label="パンくずリスト">
+            <a class="s29-breadcrumb-link" href="${escapeHtml(homeHref)}">ホーム</a>
+            <span class="s29-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <a class="s29-breadcrumb-link" href="${escapeHtml(manageHref)}">クーポン管理</a>
+            <span class="s29-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <span class="s29-breadcrumb-current" aria-current="page">クーポンをつくる</span>
+          </nav>
 
-        <div class="form-stepper-box">
-          <form onsubmit="event.preventDefault(); MachirikuScreens.handleCreateCouponSubmit(this);">
-            <div class="form-group" style="margin-bottom:1rem;">
-              <label for="coupon-property">対象物件</label>
-              <select id="coupon-property" name="propId" class="form-select" required>
-                ${properties.map(p => `<option value="${p.id}">${escapeHtml(p.title)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="form-group" style="margin-bottom:1rem;">
-              <label for="field-59">クーポンタイトル *必須</label>
-              <input id="field-59" type="text" name="title" class="form-control" required placeholder="例: 【オープン感謝】全品10% OFFクーポン">
-            </div>
+          <div class="s29-page-head">
+            <h1 class="s29-page-title" id="s29-page-title">クーポンをつくる</h1>
+          </div>
 
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:1rem;">
-              <div class="form-group">
-                <label for="field-60">クーポン種別 *必須</label>
-                <select id="field-60" name="type" class="form-select">
-                  <option value="percent">割引率（% OFF）</option>
-                  <option value="amount">割引額（円引き）</option>
-                  <option value="service">無料サービス</option>
-                </select>
+          <div class="s29-issued-banner" id="s29-issued-banner" role="status" hidden>
+            <div class="s29-issued-banner-text">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              <span id="s29-issued-banner-msg">クーポンを発行しました</span>
+            </div>
+            <div class="s29-issued-banner-actions">
+              <a class="s29-issued-link-btn" href="${escapeHtml(manageHref)}">クーポン管理を見る</a>
+              <button type="button" class="s29-issued-reset-btn" id="s29-reset-form-btn">続けてもう1件つくる</button>
+            </div>
+          </div>
+
+          <div id="s29-error-announcer" class="sr-only" aria-live="polite"></div>
+
+          <form id="s29-coupon-form" novalidate aria-labelledby="s29-page-title">
+            <div class="s29-workspace-grid">
+              <div class="s29-form-column">
+                <!-- Section 1 -->
+                <section class="s29-section-card" aria-labelledby="s29-sec-1-title">
+                  <div class="s29-section-head">
+                    <span class="s29-section-num" aria-hidden="true">1</span>
+                    <h2 class="s29-section-title" id="s29-sec-1-title">対象店舗と特典内容</h2>
+                  </div>
+
+                  <div class="s29-field-stack">
+                    <div class="s29-field">
+                      <label class="s29-field-label" for="s29-prop-select">対象店舗 <span class="s29-badge-req">必須</span></label>
+                      <div class="s29-select-wrap">
+                        <select id="s29-prop-select" name="propId" class="s29-select-control" required aria-invalid="false" data-error="s29-prop-error"${propMetas.length === 0 ? ' disabled' : ''}>
+                          ${propMetas.length
+                            ? propMetas.map(pm => `<option value="${escapeHtml(pm.id)}">${escapeHtml(pm.optionLabel)}</option>`).join('')
+                            : '<option value="">出店済みの店舗がありません</option>'}
+                        </select>
+                        <span class="s29-select-chevron" aria-hidden="true">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                        </span>
+                      </div>
+                      <div class="s29-error-msg" id="s29-prop-error" hidden>対象店舗を選択してください。</div>
+                    </div>
+
+                    <fieldset class="s29-field s29-fieldset">
+                      <legend class="s29-field-label">クーポン種別 <span class="s29-badge-req">必須</span></legend>
+                      <div class="s29-segmented">
+                        <input class="sr-only s29-seg-input" type="radio" id="s29-type-percent" name="type" value="percent" checked>
+                        <label class="s29-seg-btn" for="s29-type-percent">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="5" x2="5" y2="19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>
+                          割引率
+                        </label>
+
+                        <input class="sr-only s29-seg-input" type="radio" id="s29-type-amount" name="type" value="amount">
+                        <label class="s29-seg-btn" for="s29-type-amount">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l6 9 6-9"/><path d="M6 12h12"/><path d="M6 16h12"/><path d="M12 12v9"/></svg>
+                          割引額
+                        </label>
+
+                        <input class="sr-only s29-seg-input" type="radio" id="s29-type-service" name="type" value="service">
+                        <label class="s29-seg-btn" for="s29-type-service">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><line x1="12" y1="22" x2="12" y2="7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>
+                          無料サービス
+                        </label>
+                      </div>
+                    </fieldset>
+
+                    <div class="s29-field">
+                      <label class="s29-field-label" for="s29-benefit-input" id="s29-benefit-label">割引率 <span class="s29-badge-req">必須</span></label>
+                      <div class="s29-input-with-unit" id="s29-benefit-input-wrap">
+                        <input id="s29-benefit-input" name="benefitValue" type="number" inputmode="numeric" min="1" max="99" step="1" class="s29-control" value="10" placeholder="10" required aria-invalid="false" data-error="s29-benefit-error">
+                        <span class="s29-input-unit" id="s29-benefit-unit" aria-hidden="true">% OFF</span>
+                      </div>
+                      <div class="s29-chip-row" id="s29-benefit-presets" role="group" aria-label="よく使われる特典の候補"></div>
+                      <div class="s29-error-msg" id="s29-benefit-error" hidden>割引・サービス内容を入力してください。</div>
+                    </div>
+
+                    <div class="s29-field">
+                      <div class="s29-field-label-row">
+                        <label class="s29-field-label" for="s29-title-input">クーポンタイトル <span class="s29-badge-req">必須</span></label>
+                        <span class="s29-char-counter" id="s29-title-counter">0 / 40</span>
+                      </div>
+                      <input id="s29-title-input" name="title" type="text" maxlength="40" class="s29-control" placeholder="例: 【オープン感謝】全品10% OFFクーポン" required aria-invalid="false" data-error="s29-title-error">
+                      <div class="s29-error-msg" id="s29-title-error" hidden>クーポンタイトルを入力してください。</div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Section 2 -->
+                <section class="s29-section-card" aria-labelledby="s29-sec-2-title">
+                  <div class="s29-section-head">
+                    <span class="s29-section-num" aria-hidden="true">2</span>
+                    <h2 class="s29-section-title" id="s29-sec-2-title">配布対象と有効期間</h2>
+                  </div>
+
+                  <div class="s29-field-stack">
+                    <fieldset class="s29-field s29-fieldset">
+                      <legend class="s29-field-label">配布対象 <span class="s29-badge-req">必須</span></legend>
+                      <div class="s29-target-grid">
+                        <input class="sr-only s29-target-input" type="radio" id="s29-target-voters" name="targetType" value="all_voters" checked>
+                        <label class="s29-target-card" for="s29-target-voters">
+                          <span class="s29-target-left">
+                            <span class="s29-radio-dot" aria-hidden="true"></span>
+                            <span class="s29-target-copy">
+                              <span class="s29-target-title">この空き店舗に投票した住民</span>
+                              <span class="s29-target-sub">出店を待っていた地域住民へ一斉配布</span>
+                            </span>
+                          </span>
+                          <span class="s29-target-reach" id="s29-reach-voters">対象 ${escapeHtml(firstProp.voters.toLocaleString('ja-JP'))}人</span>
+                        </label>
+
+                        <input class="sr-only s29-target-input" type="radio" id="s29-target-survey" name="targetType" value="survey_respondent">
+                        <label class="s29-target-card" for="s29-target-survey">
+                          <span class="s29-target-left">
+                            <span class="s29-radio-dot" aria-hidden="true"></span>
+                            <span class="s29-target-copy">
+                              <span class="s29-target-title">来店後アンケートの回答者</span>
+                              <span class="s29-target-sub">来店アンケート画面のお礼クーポンに設定可能</span>
+                            </span>
+                          </span>
+                          <span class="s29-target-reach is-auto">回答時に自動付与</span>
+                        </label>
+
+                        <input class="sr-only s29-target-input" type="radio" id="s29-target-citizens" name="targetType" value="all_citizens">
+                        <label class="s29-target-card" for="s29-target-citizens">
+                          <span class="s29-target-left">
+                            <span class="s29-radio-dot" aria-hidden="true"></span>
+                            <span class="s29-target-copy">
+                              <span class="s29-target-title">マチリク登録住民全員</span>
+                              <span class="s29-target-sub">宇都宮市内の登録住民へ広くお知らせ</span>
+                            </span>
+                          </span>
+                          <span class="s29-target-reach">対象 約1,200人</span>
+                        </label>
+                      </div>
+                    </fieldset>
+
+                    <div class="s29-field-row-2">
+                      <div class="s29-field">
+                        <label class="s29-field-label" for="s29-limit-input">発行上限枚数 <span class="s29-badge-sys">利用先着</span></label>
+                        <div class="s29-input-with-unit">
+                          <input id="s29-limit-input" name="maxLimit" type="number" inputmode="numeric" min="1" max="10000" step="1" class="s29-control" value="100" aria-invalid="false" data-error="s29-limit-error">
+                          <span class="s29-input-unit" id="s29-limit-unit" aria-hidden="true">枚</span>
+                        </div>
+                        <div class="s29-chip-row s29-limit-options">
+                          <label class="s29-inline-check" for="s29-unlimited-check">
+                            <input type="checkbox" id="s29-unlimited-check" name="unlimited">
+                            <span>上限なし</span>
+                          </label>
+                        </div>
+                        <div class="s29-error-msg" id="s29-limit-error" hidden>1〜10,000の整数を入力してください。</div>
+                      </div>
+
+                      <div class="s29-field">
+                        <label class="s29-field-label" for="s29-expire-input">有効期限 <span class="s29-badge-req">必須</span></label>
+                        <input id="s29-expire-input" name="expireDate" type="date" class="s29-control" min="${escapeHtml(todayIso)}" value="${escapeHtml(defaultExpireIso)}" required aria-invalid="false" data-error="s29-expire-error">
+                        <div class="s29-chip-row" role="group" aria-label="有効期限のクイック設定">
+                          <button type="button" class="s29-preset-chip is-active" data-s29-months="1" aria-pressed="true">1ヶ月後</button>
+                          <button type="button" class="s29-preset-chip" data-s29-months="3" aria-pressed="false">3ヶ月後</button>
+                          <button type="button" class="s29-preset-chip" data-s29-months="6" aria-pressed="false">半年後</button>
+                        </div>
+                        <div class="s29-error-msg" id="s29-expire-error" hidden>本日以降の日付を選択してください。</div>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- Section 3 -->
+                <section class="s29-section-card" aria-labelledby="s29-sec-3-title">
+                  <div class="s29-section-head">
+                    <span class="s29-section-num" aria-hidden="true">3</span>
+                    <h2 class="s29-section-title" id="s29-sec-3-title">利用条件</h2>
+                  </div>
+
+                  <div class="s29-field-stack">
+                    <div class="s29-field-row-2">
+                      <fieldset class="s29-field s29-fieldset">
+                        <legend class="s29-field-label">利用回数 <span class="s29-badge-sys">自動制限</span></legend>
+                        <div class="s29-segmented s29-segmented-2">
+                          <input class="sr-only s29-seg-input" type="radio" id="s29-usage-once" name="usageMode" value="once" checked>
+                          <label class="s29-seg-btn" for="s29-usage-once">1人1回まで</label>
+
+                          <input class="sr-only s29-seg-input" type="radio" id="s29-usage-multi" name="usageMode" value="multi">
+                          <label class="s29-seg-btn" for="s29-usage-multi">期間中何度でも</label>
+                        </div>
+                      </fieldset>
+
+                      <div class="s29-field">
+                        <label class="s29-field-label" for="s29-min-spend-input">最低利用金額 <span class="s29-badge-staff">店頭確認</span></label>
+                        <div class="s29-input-with-unit">
+                          <input id="s29-min-spend-input" name="minSpend" type="number" inputmode="numeric" min="0" max="100000" step="100" class="s29-control" placeholder="指定なし" aria-invalid="false" data-error="s29-min-spend-error">
+                          <span class="s29-input-unit" aria-hidden="true">円以上</span>
+                        </div>
+                        <div class="s29-chip-row" role="group" aria-label="最低利用金額の候補">
+                          <button type="button" class="s29-preset-chip is-active" data-s29-min-spend="" aria-pressed="true">指定なし</button>
+                          <button type="button" class="s29-preset-chip" data-s29-min-spend="500" aria-pressed="false">500円</button>
+                          <button type="button" class="s29-preset-chip" data-s29-min-spend="1000" aria-pressed="false">1,000円</button>
+                          <button type="button" class="s29-preset-chip" data-s29-min-spend="1500" aria-pressed="false">1,500円</button>
+                          <button type="button" class="s29-preset-chip" data-s29-min-spend="2000" aria-pressed="false">2,000円</button>
+                        </div>
+                        <div class="s29-error-msg" id="s29-min-spend-error" hidden>0以上の金額を入力してください。</div>
+                      </div>
+                    </div>
+
+                    <fieldset class="s29-field s29-fieldset">
+                      <legend class="s29-field-label">店頭での適用ルール <span class="s29-badge-staff">複数選択可</span></legend>
+                      <div class="s29-rule-toggle-grid">
+                        ${S29_RULE_OPTIONS.map((opt, idx) => `
+                          <input class="sr-only s29-rule-input" type="checkbox" id="s29-rule-${idx}" name="rules" value="${escapeHtml(opt.value)}"${opt.defaultChecked ? ' checked' : ''}>
+                          <label class="s29-rule-toggle" for="s29-rule-${idx}">
+                            <span class="s29-rule-check-icon" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
+                            <span>${escapeHtml(opt.value)}</span>
+                          </label>
+                        `).join('')}
+                      </div>
+                    </fieldset>
+
+                    <div class="s29-field">
+                      <div class="s29-field-label-row">
+                        <label class="s29-field-label" for="s29-condition-note-input">その他の補足 <span class="s29-badge-opt">任意</span></label>
+                        <span class="s29-char-counter" id="s29-note-counter">0 / 60</span>
+                      </div>
+                      <input id="s29-condition-note-input" name="conditionNote" type="text" maxlength="60" class="s29-control" placeholder="例: セットメニュー・物販は対象外">
+                    </div>
+                  </div>
+                </section>
               </div>
-              <div class="form-group">
-                <label for="field-61">割引・サービス内容 *必須</label>
-                <input id="field-61" type="text" name="discountValue" class="form-control" required placeholder="例: 10% OFF または ドリンク1杯無料">
-              </div>
-            </div>
 
-            <div class="form-group" style="margin-bottom:1rem;">
-              <label for="field-62">配布対象条件 *必須</label>
-              <select id="field-62" name="targetType" class="form-select">
-                <option value="all_voters">この空き店舗に投票した住民全員</option>
-                <option value="survey_respondent">来店後アンケートに回答したお客様</option>
-                <option value="all_citizens">マチリク登録住民全員</option>
-              </select>
-            </div>
+              <!-- Right: Sticky Live Preview & Action -->
+              <aside class="s29-preview-column" aria-label="住民側の表示プレビューと発行">
+                <div class="s29-preview-box">
+                  <div class="s29-preview-label">
+                    <span>住民側の表示プレビュー</span>
+                    <span class="s29-preview-device-tag">スマホ表示</span>
+                  </div>
 
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-bottom:1rem;">
-              <div class="form-group">
-                <label for="field-63">発行上限枚数</label>
-                <input id="field-63" type="number" name="maxLimit" class="form-control" value="100">
-              </div>
-              <div class="form-group">
-                <label for="field-64">有効期限</label>
-                <input id="field-64" type="date" name="expireDate" class="form-control" value="2026-12-31">
-              </div>
-            </div>
+                  <div class="s29-ticket">
+                    <div class="s29-ticket-top">
+                      <div class="s29-ticket-store" id="s29-pv-store">${escapeHtml(firstProp.storeName)}</div>
+                      <div class="s29-ticket-benefit" id="s29-pv-benefit">10% OFF</div>
+                    </div>
 
-            <div class="form-group" style="margin-bottom:1.5rem;">
-              <label for="field-65">利用条件</label>
-              <input id="field-65" type="text" name="condition" class="form-control" value="お会計1,500円以上でご利用可能">
-            </div>
+                    <div class="s29-ticket-divider" aria-hidden="true">
+                      <div class="s29-ticket-dash"></div>
+                    </div>
 
-            <div style="display:flex; justify-content:flex-end; gap:1rem;">
-              <button type="button" class="btn-secondary" onclick="MachirikuApp.navigate('s28')">戻る</button>
-              <button type="submit" class="btn-primary" style="padding:0.75rem 2rem;">クーポンを発行・配布開始する</button>
+                    <div class="s29-ticket-body">
+                      <p class="s29-ticket-title is-placeholder" id="s29-pv-title">クーポンタイトルがここに表示されます</p>
+
+                      <div class="s29-ticket-meta">
+                        <div class="s29-ticket-meta-row">
+                          <svg class="s29-ticket-meta-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                          <span id="s29-pv-expire">${escapeHtml(formatCouponJpDate(defaultExpireIso))}</span>
+                        </div>
+                        <div class="s29-ticket-limit-note" id="s29-pv-limit-row">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                          <span id="s29-pv-limit">利用先着100枚（利用順・上限到達で終了）</span>
+                        </div>
+                        <div class="s29-ticket-cond-list" id="s29-pv-cond-tags"></div>
+                        <div class="s29-ticket-cond-note" id="s29-pv-cond-note" hidden></div>
+                      </div>
+
+                      <div class="s29-ticket-cta-mock">店舗で提示して使う</div>
+                    </div>
+                  </div>
+
+                  <dl class="s29-summary-list">
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">配布対象</dt>
+                      <dd class="s29-summary-val" id="s29-sum-target">投票した住民（${escapeHtml(firstProp.voters.toLocaleString('ja-JP'))}人）</dd>
+                    </div>
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">発行上限</dt>
+                      <dd class="s29-summary-val" id="s29-sum-limit">利用先着 100枚</dd>
+                    </div>
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">有効期限</dt>
+                      <dd class="s29-summary-val" id="s29-sum-expire">${escapeHtml(formatCouponSlashDate(defaultExpireIso))}</dd>
+                    </div>
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">利用回数</dt>
+                      <dd class="s29-summary-val" id="s29-sum-usage">1人1回まで（自動制限）</dd>
+                    </div>
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">最低利用金額</dt>
+                      <dd class="s29-summary-val" id="s29-sum-min-spend">指定なし</dd>
+                    </div>
+                    <div class="s29-summary-row">
+                      <dt class="s29-summary-key">店頭確認ルール</dt>
+                      <dd class="s29-summary-val" id="s29-sum-rules">他クーポン併用不可</dd>
+                    </div>
+                  </dl>
+
+                  <div class="s29-action-stack">
+                    <button type="submit" class="s29-btn-primary" id="s29-submit-btn">
+                      入力内容を確認する
+                    </button>
+                    <a class="s29-btn-secondary s29-btn-link" href="${escapeHtml(manageHref)}">クーポン管理へ戻る</a>
+                  </div>
+                </div>
+              </aside>
             </div>
           </form>
+
+          <dialog class="s29-confirm-dialog" id="s29-confirm-modal" closedby="any" aria-labelledby="s29-modal-title">
+            <div class="s29-modal-panel">
+              <h2 class="s29-modal-title" id="s29-modal-title">この内容で発行・配布を開始しますか？</h2>
+              <p class="s29-modal-desc" id="s29-modal-desc">発行すると、選択した配布対象へすぐにクーポンが公開されます。</p>
+              <dl class="s29-modal-summary" id="s29-modal-summary"></dl>
+              <form method="dialog" class="s29-modal-actions">
+                <button type="submit" value="cancel" class="s29-btn-secondary" id="s29-modal-cancel" autofocus>修正に戻る</button>
+                <button type="submit" value="confirm" class="s29-btn-primary" id="s29-modal-confirm">発行・配布開始</button>
+              </form>
+            </div>
+          </dialog>
         </div>
       </section>
     `;
+  }
+
+  function initS29() {
+    if (typeof document === 'undefined') return;
+    const section = document.querySelector('.s29-view');
+    if (!section || section.dataset.s29Bound === 'true') return;
+    section.dataset.s29Bound = 'true';
+
+    const form = document.getElementById('s29-coupon-form');
+    if (!form) return;
+
+    const el = {
+      propSelect: document.getElementById('s29-prop-select'),
+      typeInputs: Array.from(form.querySelectorAll('input[name="type"]')),
+      benefitLabel: document.getElementById('s29-benefit-label'),
+      benefitInput: document.getElementById('s29-benefit-input'),
+      benefitUnit: document.getElementById('s29-benefit-unit'),
+      benefitPresets: document.getElementById('s29-benefit-presets'),
+      benefitError: document.getElementById('s29-benefit-error'),
+      titleInput: document.getElementById('s29-title-input'),
+      titleCounter: document.getElementById('s29-title-counter'),
+      titleError: document.getElementById('s29-title-error'),
+      targetInputs: Array.from(form.querySelectorAll('input[name="targetType"]')),
+      reachVoters: document.getElementById('s29-reach-voters'),
+      unlimitedCheck: document.getElementById('s29-unlimited-check'),
+      limitInput: document.getElementById('s29-limit-input'),
+      limitUnit: document.getElementById('s29-limit-unit'),
+      limitError: document.getElementById('s29-limit-error'),
+      expireInput: document.getElementById('s29-expire-input'),
+      expireError: document.getElementById('s29-expire-error'),
+      monthChips: Array.from(form.querySelectorAll('[data-s29-months]')),
+      usageInputs: Array.from(form.querySelectorAll('input[name="usageMode"]')),
+      minSpendInput: document.getElementById('s29-min-spend-input'),
+      minSpendChips: Array.from(form.querySelectorAll('[data-s29-min-spend]')),
+      minSpendError: document.getElementById('s29-min-spend-error'),
+      ruleInputs: Array.from(form.querySelectorAll('input[name="rules"]')),
+      conditionNoteInput: document.getElementById('s29-condition-note-input'),
+      noteCounter: document.getElementById('s29-note-counter'),
+      pvStore: document.getElementById('s29-pv-store'),
+      pvBenefit: document.getElementById('s29-pv-benefit'),
+      pvTitle: document.getElementById('s29-pv-title'),
+      pvExpire: document.getElementById('s29-pv-expire'),
+      pvLimitRow: document.getElementById('s29-pv-limit-row'),
+      pvLimit: document.getElementById('s29-pv-limit'),
+      pvCondTags: document.getElementById('s29-pv-cond-tags'),
+      pvCondNote: document.getElementById('s29-pv-cond-note'),
+      sumTarget: document.getElementById('s29-sum-target'),
+      sumLimit: document.getElementById('s29-sum-limit'),
+      sumExpire: document.getElementById('s29-sum-expire'),
+      sumUsage: document.getElementById('s29-sum-usage'),
+      sumMinSpend: document.getElementById('s29-sum-min-spend'),
+      sumRules: document.getElementById('s29-sum-rules'),
+      modal: document.getElementById('s29-confirm-modal'),
+      modalTitle: document.getElementById('s29-modal-title'),
+      modalDesc: document.getElementById('s29-modal-desc'),
+      modalSummary: document.getElementById('s29-modal-summary'),
+      modalConfirm: document.getElementById('s29-modal-confirm'),
+      issuedBanner: document.getElementById('s29-issued-banner'),
+      issuedBannerMsg: document.getElementById('s29-issued-banner-msg'),
+      resetFormBtn: document.getElementById('s29-reset-form-btn'),
+      announcer: document.getElementById('s29-error-announcer')
+    };
+
+    const today = new Date();
+    const todayIso = formatLocalIsoDate(today);
+    let lastType = getSelectedValue(el.typeInputs, 'percent');
+    const dirtyFields = new WeakSet();
+    const activeErrors = new WeakMap();
+    let announceTimer = null;
+    let announcedField = null;
+
+    function getSelectedValue(inputs, fallback) {
+      const checked = inputs.find(input => input.checked);
+      return checked ? checked.value : fallback;
+    }
+
+    function getCurrentPropertyMeta() {
+      const appState = store.getState();
+      const candidates = getCouponStoreMetas(appState);
+      const propId = el.propSelect?.value || '';
+      const matchedMeta = candidates.find(m => m.id === propId) || null;
+      const prop = matchedMeta ? store.getPropertyById(matchedMeta.id) : null;
+      if (prop && matchedMeta) return { prop, meta: matchedMeta };
+      return {
+        prop: null,
+        meta: { id: '', title: '出店店舗未設定', storeName: '出店店舗が未登録です', hasStoreName: false, voters: 0, optionLabel: '出店済みの店舗がありません' }
+      };
+    }
+
+    function getState() {
+      const type = getSelectedValue(el.typeInputs, 'percent');
+      const targetType = getSelectedValue(el.targetInputs, 'all_voters');
+      const usageMode = getSelectedValue(el.usageInputs, 'once');
+      const rules = el.ruleInputs.filter(input => input.checked).map(input => input.value);
+      return {
+        type,
+        benefitValue: el.benefitInput ? el.benefitInput.value : '',
+        title: el.titleInput ? el.titleInput.value : '',
+        targetType,
+        unlimited: Boolean(el.unlimitedCheck?.checked),
+        maxLimit: el.limitInput ? el.limitInput.value : '',
+        expireDate: el.expireInput ? el.expireInput.value : '',
+        usageMode,
+        minSpend: el.minSpendInput ? el.minSpendInput.value.trim() : '',
+        rules,
+        conditionNote: el.conditionNoteInput ? el.conditionNoteInput.value : ''
+      };
+    }
+
+    function getTargetLabel(targetType) {
+      if (targetType === 'all_voters') return 'この空き店舗に投票した住民';
+      if (targetType === 'survey_respondent') return '来店後アンケートの回答者';
+      return 'マチリク登録住民全員';
+    }
+
+    function getTargetSummary(targetType, voters) {
+      if (targetType === 'all_voters') return `投票した住民（${voters.toLocaleString('ja-JP')}人）`;
+      if (targetType === 'survey_respondent') return 'アンケート回答者（お礼用）';
+      return '登録住民全員（約1,200人）';
+    }
+
+    function linkError(inputEl, shown) {
+      if (!inputEl) return;
+      const errorId = inputEl.dataset?.error;
+      if (!errorId) return;
+      const ids = (inputEl.getAttribute('aria-describedby') || '').split(/\s+/).filter(id => id && id !== errorId);
+      if (shown) ids.push(errorId);
+      if (ids.length) inputEl.setAttribute('aria-describedby', ids.join(' '));
+      else inputEl.removeAttribute('aria-describedby');
+    }
+
+    function spokenLabel(inputEl) {
+      const lbl = inputEl?.labels?.[0];
+      if (!lbl) return '';
+      const clone = lbl.cloneNode(true);
+      clone.querySelectorAll('.s29-badge-req, .s29-badge-opt, .s29-badge-sys, .s29-badge-staff, [aria-hidden="true"]').forEach(n => n.remove());
+      return clone.textContent.replace(/\s+/g, ' ').trim();
+    }
+
+    function announceError(inputEl, message) {
+      if (!el.announcer) return;
+      const label = spokenLabel(inputEl);
+      clearTimeout(announceTimer);
+      el.announcer.textContent = '';
+      announcedField = inputEl;
+      announceTimer = setTimeout(() => {
+        el.announcer.textContent = label ? `${label}: ${message}` : message;
+      }, 500);
+    }
+
+    function clearFieldError(inputEl, errorEl) {
+      if (!inputEl || !errorEl) return;
+      inputEl.classList.remove('is-invalid');
+      inputEl.setAttribute('aria-invalid', 'false');
+      linkError(inputEl, false);
+      errorEl.hidden = true;
+      activeErrors.delete(inputEl);
+      if (announcedField === inputEl) {
+        clearTimeout(announceTimer);
+        if (el.announcer) el.announcer.textContent = '';
+        announcedField = null;
+      }
+    }
+
+    function setFieldError(inputEl, errorEl, msg, shouldAnnounce = false) {
+      if (!inputEl || !errorEl) return;
+      const prevMsg = activeErrors.get(inputEl);
+      errorEl.textContent = msg;
+      errorEl.hidden = false;
+      inputEl.classList.add('is-invalid');
+      inputEl.setAttribute('aria-invalid', 'true');
+      linkError(inputEl, true);
+      activeErrors.set(inputEl, msg);
+      if (shouldAnnounce && prevMsg !== msg) {
+        announceError(inputEl, msg);
+      }
+    }
+
+    function validateField(inputEl, shouldAnnounce = false) {
+      const s = getState();
+      if (inputEl === el.propSelect) {
+        const { prop } = getCurrentPropertyMeta();
+        if (!prop) {
+          setFieldError(el.propSelect, document.getElementById('s29-prop-error'), '対象店舗を選択してください。', shouldAnnounce);
+          return false;
+        }
+        clearFieldError(el.propSelect, document.getElementById('s29-prop-error'));
+        return true;
+      }
+      if (inputEl === el.benefitInput) {
+        const rawBenefit = s.benefitValue.trim();
+        if (s.type === 'service') {
+          if (!rawBenefit) {
+            setFieldError(el.benefitInput, el.benefitError, '無料サービス内容を入力してください。', shouldAnnounce);
+            return false;
+          }
+        } else {
+          const num = Number(rawBenefit);
+          if (!rawBenefit || !Number.isFinite(num) || num <= 0) {
+            setFieldError(el.benefitInput, el.benefitError, '1以上の数値を入力してください。', shouldAnnounce);
+            return false;
+          }
+          if (s.type === 'percent' && (num > 99 || !Number.isInteger(num))) {
+            setFieldError(el.benefitInput, el.benefitError, '割引率は1〜99の整数で入力してください。', shouldAnnounce);
+            return false;
+          }
+          if (s.type === 'amount' && (num > 50000 || !Number.isInteger(num))) {
+            setFieldError(el.benefitInput, el.benefitError, '割引額は1〜50,000の整数で入力してください。', shouldAnnounce);
+            return false;
+          }
+        }
+        clearFieldError(el.benefitInput, el.benefitError);
+        return true;
+      }
+      if (inputEl === el.titleInput) {
+        if (!s.title.trim()) {
+          setFieldError(el.titleInput, el.titleError, 'クーポンタイトルを入力してください。', shouldAnnounce);
+          return false;
+        }
+        clearFieldError(el.titleInput, el.titleError);
+        return true;
+      }
+      if (inputEl === el.limitInput) {
+        if (s.unlimited) {
+          clearFieldError(el.limitInput, el.limitError);
+          return true;
+        }
+        const lim = Number(s.maxLimit);
+        if (!s.maxLimit || !Number.isInteger(lim) || lim < 1 || lim > 10000) {
+          setFieldError(el.limitInput, el.limitError, '1〜10,000の整数を入力してください。', shouldAnnounce);
+          return false;
+        }
+        clearFieldError(el.limitInput, el.limitError);
+        return true;
+      }
+      if (inputEl === el.expireInput) {
+        if (!s.expireDate || s.expireDate < todayIso) {
+          setFieldError(el.expireInput, el.expireError, `本日（${formatCouponSlashDate(todayIso)}）以降の日付を選択してください。`, shouldAnnounce);
+          return false;
+        }
+        clearFieldError(el.expireInput, el.expireError);
+        return true;
+      }
+      if (inputEl === el.minSpendInput) {
+        if (s.minSpend !== '') {
+          const spend = Number(s.minSpend);
+          if (!Number.isFinite(spend) || spend < 0 || spend > 100000) {
+            setFieldError(el.minSpendInput, el.minSpendError, '0〜100,000の金額を入力してください。', shouldAnnounce);
+            return false;
+          }
+        }
+        clearFieldError(el.minSpendInput, el.minSpendError);
+        return true;
+      }
+      return true;
+    }
+
+    function validateAll() {
+      const fields = [el.propSelect, el.benefitInput, el.titleInput, el.limitInput, el.expireInput, el.minSpendInput].filter(Boolean);
+      let firstInvalid = null;
+      fields.forEach(field => {
+        dirtyFields.add(field);
+        const ok = validateField(field, false);
+        if (!ok && !firstInvalid) firstInvalid = field;
+      });
+      if (firstInvalid) firstInvalid.focus();
+      return !firstInvalid;
+    }
+
+    function renderBenefitPresets() {
+      if (!el.benefitPresets) return;
+      const s = getState();
+      const presets = S29_BENEFIT_PRESETS[s.type] || [];
+      const currentVal = s.benefitValue.trim();
+      el.benefitPresets.replaceChildren();
+      presets.forEach(item => {
+        const isActive = currentVal === item.value;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 's29-preset-chip' + (isActive ? ' is-active' : '');
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => {
+          el.benefitInput.value = item.value;
+          dirtyFields.add(el.benefitInput);
+          clearFieldError(el.benefitInput, el.benefitError);
+          renderBenefitPresets();
+          renderPreview();
+        });
+        el.benefitPresets.appendChild(btn);
+      });
+    }
+
+    function setBenefitLabel(text) {
+      if (!el.benefitLabel) return;
+      el.benefitLabel.replaceChildren(document.createTextNode(`${text} `));
+      const badge = document.createElement('span');
+      badge.className = 's29-badge-req';
+      badge.textContent = '必須';
+      el.benefitLabel.appendChild(badge);
+    }
+
+    function applyTypeConfig(newType) {
+      const changed = newType !== lastType;
+      lastType = newType;
+
+      if (newType === 'percent') {
+        setBenefitLabel('割引率');
+        el.benefitInput.type = 'number';
+        el.benefitInput.inputMode = 'numeric';
+        el.benefitInput.min = '1';
+        el.benefitInput.max = '99';
+        el.benefitInput.step = '1';
+        el.benefitInput.removeAttribute('maxlength');
+        el.benefitInput.placeholder = '10';
+        el.benefitUnit.textContent = '% OFF';
+        el.benefitUnit.hidden = false;
+        el.benefitInput.classList.remove('is-no-unit');
+        if (el.titleInput) el.titleInput.placeholder = '例: 【オープン感謝】全品10% OFFクーポン';
+        if (changed) el.benefitInput.value = '10';
+      } else if (newType === 'amount') {
+        setBenefitLabel('割引額');
+        el.benefitInput.type = 'number';
+        el.benefitInput.inputMode = 'numeric';
+        el.benefitInput.min = '1';
+        el.benefitInput.max = '50000';
+        el.benefitInput.step = '1';
+        el.benefitInput.removeAttribute('maxlength');
+        el.benefitInput.placeholder = '300';
+        el.benefitUnit.textContent = '円引き';
+        el.benefitUnit.hidden = false;
+        el.benefitInput.classList.remove('is-no-unit');
+        if (el.titleInput) el.titleInput.placeholder = '例: 【オープン感謝】300円引きクーポン';
+        if (changed) el.benefitInput.value = '300';
+      } else {
+        setBenefitLabel('無料サービス内容');
+        el.benefitInput.type = 'text';
+        el.benefitInput.inputMode = 'text';
+        el.benefitInput.removeAttribute('min');
+        el.benefitInput.removeAttribute('max');
+        el.benefitInput.removeAttribute('step');
+        el.benefitInput.maxLength = 40;
+        el.benefitInput.placeholder = '例: ドリンク1杯無料';
+        el.benefitUnit.textContent = '';
+        el.benefitUnit.hidden = true;
+        el.benefitInput.classList.add('is-no-unit');
+        if (el.titleInput) el.titleInput.placeholder = '例: 【ご来店特典】ドリンク1杯無料クーポン';
+        if (changed) el.benefitInput.value = 'ドリンク1杯無料';
+      }
+
+      clearFieldError(el.benefitInput, el.benefitError);
+      renderBenefitPresets();
+      renderPreview();
+    }
+
+    function formatMinSpendText(s) {
+      const spendNum = Number(s.minSpend);
+      if (s.minSpend !== '' && Number.isFinite(spendNum) && spendNum > 0) {
+        return `お会計${Math.floor(spendNum).toLocaleString('ja-JP')}円以上`;
+      }
+      return '指定なし';
+    }
+
+    function formatStaffRulesText(s) {
+      const parts = [];
+      s.rules.forEach(r => parts.push(r));
+      if (s.conditionNote.trim()) parts.push(s.conditionNote.trim());
+      return parts.length ? parts.join(' / ') : '指定なし';
+    }
+
+    function formatLimitSummary(s) {
+      if (s.unlimited) return '上限なし';
+      const limNum = Number(s.maxLimit);
+      const unit = getCouponLimitUnit(s.usageMode);
+      return (s.maxLimit && Number.isFinite(limNum) && limNum > 0)
+        ? `利用先着 ${Math.floor(limNum).toLocaleString('ja-JP')}${unit}`
+        : '未設定';
+    }
+
+    function formatFullCondition(s) {
+      const parts = [s.usageMode === 'once' ? '1人1回まで' : '期間中何度でも可'];
+      const spendNum = Number(s.minSpend);
+      if (s.minSpend !== '' && Number.isFinite(spendNum) && spendNum > 0) {
+        parts.push(`お会計${spendNum.toLocaleString('ja-JP')}円以上`);
+      }
+      s.rules.forEach(r => parts.push(r));
+      if (s.conditionNote.trim()) parts.push(s.conditionNote.trim());
+      return parts.join(' / ');
+    }
+
+    function renderPreview() {
+      const { meta } = getCurrentPropertyMeta();
+      const s = getState();
+
+      if (el.pvStore) el.pvStore.textContent = meta.storeName;
+      if (el.reachVoters) el.reachVoters.textContent = `対象 ${meta.voters.toLocaleString('ja-JP')}人`;
+
+      const benefitText = formatS29Benefit(s.type, s.benefitValue);
+      if (el.pvBenefit) {
+        if (benefitText) {
+          el.pvBenefit.textContent = benefitText;
+          el.pvBenefit.classList.remove('is-placeholder');
+        } else {
+          el.pvBenefit.textContent = '特典内容を入力';
+          el.pvBenefit.classList.add('is-placeholder');
+        }
+      }
+
+      const titleText = s.title.trim();
+      if (el.pvTitle) {
+        if (titleText) {
+          el.pvTitle.textContent = titleText;
+          el.pvTitle.classList.remove('is-placeholder');
+        } else {
+          el.pvTitle.textContent = 'クーポンタイトルがここに表示されます';
+          el.pvTitle.classList.add('is-placeholder');
+        }
+      }
+
+      if (el.titleCounter) {
+        const len = s.title.length;
+        el.titleCounter.textContent = `${len} / 40`;
+        el.titleCounter.classList.toggle('is-near', len >= 36);
+      }
+
+      if (el.pvExpire) el.pvExpire.textContent = formatCouponJpDate(s.expireDate);
+
+      if (el.pvCondTags) {
+        el.pvCondTags.replaceChildren();
+        const usagePill = document.createElement('span');
+        usagePill.className = 's29-ticket-cond-pill is-sys';
+        usagePill.textContent = s.usageMode === 'once' ? '1人1回まで' : '期間中何度でも可';
+        el.pvCondTags.appendChild(usagePill);
+
+        const spendNum = Number(s.minSpend);
+        if (s.minSpend !== '' && Number.isFinite(spendNum) && spendNum > 0) {
+          const spendPill = document.createElement('span');
+          spendPill.className = 's29-ticket-cond-pill';
+          spendPill.textContent = `お会計${spendNum.toLocaleString('ja-JP')}円以上`;
+          el.pvCondTags.appendChild(spendPill);
+        }
+
+        s.rules.forEach(rule => {
+          const pill = document.createElement('span');
+          pill.className = 's29-ticket-cond-pill';
+          pill.textContent = rule;
+          el.pvCondTags.appendChild(pill);
+        });
+      }
+
+      const noteText = s.conditionNote.trim();
+      if (el.noteCounter) el.noteCounter.textContent = `${s.conditionNote.length} / 60`;
+      if (el.pvCondNote) {
+        if (noteText) {
+          el.pvCondNote.textContent = `※ ${noteText}`;
+          el.pvCondNote.hidden = false;
+        } else {
+          el.pvCondNote.textContent = '';
+          el.pvCondNote.hidden = true;
+        }
+      }
+
+      const limitUnit = getCouponLimitUnit(s.usageMode);
+      if (el.limitUnit) {
+        el.limitUnit.textContent = limitUnit;
+      }
+
+      if (el.pvLimitRow && el.pvLimit) {
+        const limNum = Number(s.maxLimit);
+        if (!s.unlimited && s.maxLimit && Number.isFinite(limNum) && limNum > 0) {
+          el.pvLimit.textContent = `利用先着${Math.floor(limNum).toLocaleString('ja-JP')}${limitUnit}（利用順・上限到達で終了）`;
+          el.pvLimitRow.hidden = false;
+        } else {
+          el.pvLimitRow.hidden = true;
+        }
+      }
+
+      if (el.sumTarget) el.sumTarget.textContent = getTargetSummary(s.targetType, meta.voters);
+      if (el.sumLimit) el.sumLimit.textContent = formatLimitSummary(s);
+      if (el.sumExpire) el.sumExpire.textContent = formatCouponSlashDate(s.expireDate);
+      if (el.sumUsage) el.sumUsage.textContent = s.usageMode === 'once' ? '1人1回まで（自動制限）' : '期間中何度でも';
+      if (el.sumMinSpend) el.sumMinSpend.textContent = formatMinSpendText(s);
+      if (el.sumRules) el.sumRules.textContent = formatStaffRulesText(s);
+
+      el.minSpendChips.forEach(chip => {
+        const active = chip.dataset.s29MinSpend === s.minSpend;
+        chip.classList.toggle('is-active', active);
+        chip.setAttribute('aria-pressed', String(active));
+      });
+    }
+
+    function openConfirmModal() {
+      const { meta } = getCurrentPropertyMeta();
+      const s = getState();
+      const isSurveyReward = s.targetType === 'survey_respondent';
+      if (el.modalTitle) {
+        el.modalTitle.textContent = isSurveyReward
+          ? 'この内容でアンケート用クーポンを登録しますか？'
+          : 'この内容で発行・配布を開始しますか？';
+      }
+      if (el.modalDesc) {
+        el.modalDesc.textContent = isSurveyReward
+          ? '登録すると、来店アンケート画面でお礼クーポンとして設定できるようになります。'
+          : '発行すると、選択した配布対象へすぐにクーポンが公開されます。';
+      }
+      if (el.modalConfirm) {
+        el.modalConfirm.textContent = isSurveyReward ? 'クーポンを登録する' : '発行・配布開始';
+      }
+
+      const rows = [
+        ['対象店舗', meta.storeName],
+        ['タイトル', s.title.trim()],
+        ['特典内容', formatS29Benefit(s.type, s.benefitValue)],
+        ['配布対象', getTargetSummary(s.targetType, meta.voters)],
+        ['発行上限', formatLimitSummary(s)],
+        ['有効期限', formatCouponSlashDate(s.expireDate)],
+        ['利用回数', s.usageMode === 'once' ? '1人1回まで（自動制限）' : '期間中何度でも'],
+        ['最低利用金額', formatMinSpendText(s)],
+        ['店頭確認ルール', formatStaffRulesText(s)]
+      ];
+
+      if (el.modalSummary) {
+        el.modalSummary.replaceChildren();
+        rows.forEach(([k, v]) => {
+          const row = document.createElement('div');
+          row.className = 's29-summary-row';
+          const keyEl = document.createElement('dt');
+          keyEl.className = 's29-summary-key';
+          keyEl.textContent = k;
+          const valEl = document.createElement('dd');
+          valEl.className = 's29-summary-val';
+          valEl.textContent = v;
+          row.appendChild(keyEl);
+          row.appendChild(valEl);
+          el.modalSummary.appendChild(row);
+        });
+      }
+
+      if (el.modal && typeof el.modal.showModal === 'function') {
+        el.modal.returnValue = '';
+        el.modal.showModal();
+      } else {
+        issueCoupon();
+      }
+    }
+
+    function issueCoupon() {
+      const { prop, meta } = getCurrentPropertyMeta();
+      if (!prop) {
+        MachirikuApp.showToast('対象店舗を選んでください。');
+        return;
+      }
+      const s = getState();
+      const isSurveyReward = s.targetType === 'survey_respondent';
+      store.createCoupon({
+        propId: prop.id,
+        storeName: meta.storeName,
+        title: s.title.trim(),
+        type: s.type,
+        discountValue: formatS29Benefit(s.type, s.benefitValue),
+        targetType: s.targetType,
+        targetLabel: getTargetLabel(s.targetType),
+        unlimited: s.unlimited,
+        maxLimit: s.unlimited ? null : Math.floor(Number(s.maxLimit)),
+        expireDate: s.expireDate,
+        usageMode: s.usageMode,
+        minSpend: s.minSpend === '' ? null : Number(s.minSpend),
+        rules: [...s.rules],
+        conditionNote: s.conditionNote.trim(),
+        condition: formatFullCondition(s)
+      });
+
+      if (el.issuedBannerMsg) {
+        el.issuedBannerMsg.textContent = isSurveyReward
+          ? `「${s.title.trim()}」をアンケート用クーポンとして登録しました`
+          : `「${s.title.trim()}」を発行・配布開始しました（${getTargetSummary(s.targetType, meta.voters)}）`;
+      }
+      if (el.issuedBanner) {
+        el.issuedBanner.hidden = false;
+      }
+      MachirikuApp.showToast(isSurveyReward ? 'アンケート用クーポンを登録しました' : '新しいクーポンを発行・配布開始しました');
+      const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (typeof window !== 'undefined' && window.scrollTo) {
+        window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+      }
+    }
+
+    // Event wiring
+    if (el.propSelect) {
+      el.propSelect.addEventListener('change', () => {
+        dirtyFields.add(el.propSelect);
+        validateField(el.propSelect, true);
+        renderPreview();
+      });
+    }
+
+    el.typeInputs.forEach(input => {
+      input.addEventListener('change', () => {
+        if (input.checked) applyTypeConfig(input.value);
+      });
+    });
+
+    if (el.benefitInput) {
+      el.benefitInput.addEventListener('input', () => {
+        dirtyFields.add(el.benefitInput);
+        if (el.benefitInput.getAttribute('aria-invalid') === 'true') {
+          validateField(el.benefitInput, false);
+        }
+        renderBenefitPresets();
+        renderPreview();
+      });
+      el.benefitInput.addEventListener('blur', () => {
+        if (dirtyFields.has(el.benefitInput)) validateField(el.benefitInput, true);
+      });
+    }
+
+    if (el.titleInput) {
+      el.titleInput.addEventListener('input', () => {
+        dirtyFields.add(el.titleInput);
+        if (el.titleInput.getAttribute('aria-invalid') === 'true') {
+          validateField(el.titleInput, false);
+        }
+        renderPreview();
+      });
+      el.titleInput.addEventListener('blur', () => {
+        if (dirtyFields.has(el.titleInput)) validateField(el.titleInput, true);
+      });
+    }
+
+    el.targetInputs.forEach(input => {
+      input.addEventListener('change', renderPreview);
+    });
+
+    if (el.unlimitedCheck) {
+      el.unlimitedCheck.addEventListener('change', () => {
+        const unlimited = el.unlimitedCheck.checked;
+        el.limitInput.disabled = unlimited;
+        el.limitUnit.classList.toggle('is-disabled', unlimited);
+        clearFieldError(el.limitInput, el.limitError);
+        renderPreview();
+      });
+    }
+
+    if (el.limitInput) {
+      el.limitInput.addEventListener('input', () => {
+        dirtyFields.add(el.limitInput);
+        if (el.limitInput.getAttribute('aria-invalid') === 'true') {
+          validateField(el.limitInput, false);
+        }
+        renderPreview();
+      });
+      el.limitInput.addEventListener('blur', () => {
+        if (dirtyFields.has(el.limitInput)) validateField(el.limitInput, true);
+      });
+    }
+
+    if (el.expireInput) {
+      el.expireInput.addEventListener('input', () => {
+        dirtyFields.add(el.expireInput);
+        el.monthChips.forEach(c => {
+          c.classList.remove('is-active');
+          c.setAttribute('aria-pressed', 'false');
+        });
+        if (el.expireInput.getAttribute('aria-invalid') === 'true') {
+          validateField(el.expireInput, false);
+        }
+        renderPreview();
+      });
+      el.expireInput.addEventListener('blur', () => {
+        if (dirtyFields.has(el.expireInput)) validateField(el.expireInput, true);
+      });
+    }
+
+    el.monthChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        const months = Number(chip.dataset.s29Months);
+        el.expireInput.value = addMonthsLocalIso(today, months);
+        dirtyFields.add(el.expireInput);
+        el.monthChips.forEach(c => {
+          const active = c === chip;
+          c.classList.toggle('is-active', active);
+          c.setAttribute('aria-pressed', String(active));
+        });
+        clearFieldError(el.expireInput, el.expireError);
+        renderPreview();
+      });
+    });
+
+    el.usageInputs.forEach(input => {
+      input.addEventListener('change', renderPreview);
+    });
+
+    if (el.minSpendInput) {
+      el.minSpendInput.addEventListener('input', () => {
+        dirtyFields.add(el.minSpendInput);
+        if (el.minSpendInput.getAttribute('aria-invalid') === 'true') {
+          validateField(el.minSpendInput, false);
+        }
+        renderPreview();
+      });
+      el.minSpendInput.addEventListener('blur', () => {
+        if (dirtyFields.has(el.minSpendInput)) validateField(el.minSpendInput, true);
+      });
+    }
+
+    el.minSpendChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        el.minSpendInput.value = chip.dataset.s29MinSpend || '';
+        dirtyFields.add(el.minSpendInput);
+        clearFieldError(el.minSpendInput, el.minSpendError);
+        renderPreview();
+      });
+    });
+
+    el.ruleInputs.forEach(input => {
+      input.addEventListener('change', renderPreview);
+    });
+
+    if (el.conditionNoteInput) {
+      el.conditionNoteInput.addEventListener('input', renderPreview);
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!validateAll()) return;
+      openConfirmModal();
+    });
+
+    if (el.modal) {
+      // Fallback for browsers without <dialog closedby="any"> support
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const isOutside = (ev) => {
+          const r = el.modal.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        el.modal.addEventListener('pointerdown', (ev) => {
+          pressedOutside = isOutside(ev);
+        });
+        el.modal.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && isOutside(ev)) el.modal.close('cancel');
+        });
+      }
+
+      el.modal.addEventListener('close', () => {
+        const action = el.modal.returnValue;
+        el.modal.returnValue = '';
+        if (action === 'confirm') {
+          issueCoupon();
+        }
+      });
+    }
+
+    if (el.resetFormBtn) {
+      el.resetFormBtn.addEventListener('click', () => {
+        el.titleInput.value = '';
+        el.minSpendInput.value = '';
+        el.conditionNoteInput.value = '';
+        clearFieldError(el.titleInput, el.titleError);
+        clearFieldError(el.minSpendInput, el.minSpendError);
+        if (el.issuedBanner) el.issuedBanner.hidden = true;
+        renderPreview();
+        el.titleInput.focus();
+      });
+    }
+
+    // Initial sync
+    renderBenefitPresets();
+    renderPreview();
   }
 
   // =========================================================================
@@ -5377,27 +6549,30 @@ window.MachirikuScreens = (function() {
           </div>
         ` : `
           <div class="coupons-grid">
-            ${myCoupons.map(c => `
+            ${myCoupons.map(c => {
+              const isSingleUsed = c.usageMode !== 'multi' && c.isUsedByCurrentUser;
+              return `
               <div class="coupon-ticket-card">
                 <div class="coupon-ticket-left">
                   <div style="font-size:0.875rem; font-weight:700;">マチリク限定</div>
-                  <div class="coupon-discount-val">${c.discountValue}</div>
-                  <div style="font-size:0.875rem;">${c.typeLabel}</div>
+                  <div class="coupon-discount-val">${escapeHtml(c.discountValue)}</div>
+                  <div style="font-size:0.875rem;">${escapeHtml(c.typeLabel)}</div>
                 </div>
                 <div class="coupon-ticket-notch"></div>
                 <div class="coupon-ticket-right">
                   <div>
-                    <h4 class="coupon-title"><a href="#s31?id=${c.id}">${c.title}</a></h4>
-                    <div class="coupon-store-name">${c.storeName}</div>
-                    <div style="font-size:0.875rem; color:var(--text-muted);">条件: ${c.condition}</div>
+                    <h4 class="coupon-title"><a href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${escapeHtml(c.title)}</a></h4>
+                    <div class="coupon-store-name">${escapeHtml(c.storeName)}</div>
+                    <div style="font-size:0.875rem; color:var(--text-muted);">条件: ${escapeHtml(c.condition)}</div>
                   </div>
-                  <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem;">
-                    <span style="font-size:0.875rem; color:var(--text-muted);">期限: 〜${c.expireDate}</span>
-                    <a class="btn-secondary" href="#s31?id=${c.id}">${c.isUsedByCurrentUser ? '利用済みの内容' : '店頭で使う'}</a>
+                  <div class="coupon-ticket-footer">
+                    <span class="coupon-ticket-expire">期限: 〜${escapeHtml(c.expireDate)}</span>
+                    <a class="btn-secondary coupon-ticket-cta" href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${isSingleUsed ? '利用済みの内容' : '店頭で使う'}</a>
                   </div>
                 </div>
               </div>
-            `).join("")}
+            `;
+            }).join("")}
           </div>
         `}
       </section>
@@ -5412,41 +6587,54 @@ window.MachirikuScreens = (function() {
     const state = store.getState();
     const coupon = state.coupons.find(c => c.id === couponId) || state.coupons[0];
     if (!coupon) return renderEmptyState('S31', "クーポンが見つかりません", "受け取ったクーポンの一覧を確認してください。", "#s30", "クーポン一覧へ");
-    const isUsed = coupon.isUsedByCurrentUser;
+    const isMulti = coupon.usageMode === 'multi';
+    const isUsed = !isMulti && coupon.isUsedByCurrentUser;
+    const limitNum = Number(coupon.maxLimit);
+    const isLimitReached = !coupon.unlimited && Number.isFinite(limitNum) && limitNum > 0 && (Number(coupon.usedCount) || 0) >= limitNum;
 
     return `
       <section class="screen-view s31-view" data-screen="S31">
-        ${renderHeaderBanner("S31", "クーポン提示・店頭消込", "地域住民", "お会計時に店員様にお見せください。消込確定ボタンでご利用済みになります。", [{ label: "クーポン一覧", hash: "#s30" }])}
+        ${renderHeaderBanner("S31", "クーポン提示・店頭消込", "地域住民", "お会計時に店員様にお見せください。消込確定ボタンでご利用済みになります。", [{ label: "クーポン一覧", hash: "#s30" }, { label: "クーポンを使う" }])}
 
         <div class="redemption-panel">
-          <div class="used-stamp ${isUsed ? 'is-stamped' : ''}" id="used-stamp-mark">利用済</div>
+          <div class="used-stamp ${isUsed ? 'is-stamped' : ''}" id="used-stamp-mark"${isUsed ? '' : ' aria-hidden="true"'}>利用済</div>
 
-          <div style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.25rem;">${coupon.storeName}</div>
-          <h2 style="font-size:1.35rem; font-weight:900; color:var(--primary-800); margin-bottom:0.75rem;">${coupon.title}</h2>
+          <div style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.25rem;">${escapeHtml(coupon.storeName)}</div>
+          <h2 style="font-size:1.35rem; font-weight:900; color:var(--primary-800); margin-bottom:0.75rem;">${escapeHtml(coupon.title)}</h2>
           
           <div style="background-color:var(--bg-subtle); padding:1rem;  margin-bottom:1.5rem;">
-            <div style="font-size:2rem; font-weight:900; color:var(--accent-price);">${coupon.discountValue}</div>
-            <div style="font-size:0.875rem; color:var(--text-sub); margin-top:0.25rem;">条件: ${coupon.condition}</div>
+            <div style="font-size:2rem; font-weight:900; color:var(--accent-price);">${escapeHtml(coupon.discountValue)}</div>
+            <div style="font-size:0.875rem; color:var(--text-sub); margin-top:0.25rem;">条件: ${escapeHtml(coupon.condition)}</div>
+            <div style="font-size:0.875rem; color:var(--text-muted); margin-top:0.25rem;">有効期限: 〜 ${escapeHtml(coupon.expireDate || '未設定')}</div>
           </div>
 
           <!-- クーポンバーコード表示 -->
           <div style="margin-bottom:1.5rem;">
             <div style="background-color:var(--bg-card); border:1px solid var(--border-strong); padding:0.75rem; display:inline-block; border-radius:var(--radius-sm);">
               <div style="font-size:0.875rem; color:var(--text-sub);">クーポン番号</div>
-              <div style="font-size:0.875rem; color:var(--text-muted); font-family:monospace; margin-top:0.25rem;">${coupon.code}</div>
+              <div style="font-size:0.875rem; color:var(--text-muted); font-family:monospace; margin-top:0.25rem;">${escapeHtml(coupon.code)}</div>
             </div>
           </div>
 
           ${isUsed ? `
             <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
-              このクーポンはご利用済みです（${coupon.redeemedAt || '利用完了'}）
+              このクーポンはご利用済みです（${escapeHtml(coupon.redeemedAt || '利用完了')}）
+            </div>
+          ` : isLimitReached ? `
+            <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
+              このクーポンは利用上限に達しました
             </div>
           ` : `
             <div style="margin-top:1rem;">
+              ${isMulti ? `
+                <p style="font-size:0.875rem; color:var(--primary-700); font-weight:700; margin-bottom:0.5rem;">
+                  期間中何度でも利用できます（累計利用: ${escapeHtml(coupon.usedCount || 0)}回${coupon.unlimited || !limitNum ? '' : ` / 上限 ${escapeHtml(limitNum)}回`}）
+                </p>
+              ` : ''}
               <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.75rem;">
                 注意: 必ずお会計時に店員様の前で押してください
               </p>
-              <button type="button" class="btn-primary" style="width:100%; padding:0.85rem; font-size:1rem; background-color:var(--accent-price);" onclick="MachirikuScreens.handleRedeemCoupon('${coupon.id}')">
+              <button type="button" class="btn-primary" style="width:100%; padding:0.85rem; font-size:1rem; background-color:var(--accent-price);" onclick="MachirikuScreens.handleRedeemCoupon('${escapeHtml(coupon.id)}')">
                 店員様が確認して利用を確定する
               </button>
             </div>
@@ -6525,36 +7713,75 @@ window.MachirikuScreens = (function() {
   }
 
   function handleCreateCouponSubmit(form) {
+    const appState = store.getState();
     const targetVal = form.targetType ? form.targetType.value : "all_voters";
-    const label = targetVal === 'all_voters' 
-      ? 'この空き店舗に投票した住民' 
-      : (targetVal === 'all_citizens' ? 'マチリク登録住民全員' : 'アンケート回答者');
+    const label = targetVal === 'all_voters'
+      ? 'この空き店舗に投票した住民'
+      : (targetVal === 'all_citizens' ? 'マチリク登録住民全員' : '来店後アンケートの回答者');
 
-    const prop = store.getPropertyById(form.propId?.value || store.getProperties()[0]?.id);
-    if (!prop) { MachirikuApp.showToast('対象物件を選んでください。'); return; }
+    const candidates = getCouponStoreMetas(appState);
+    const propId = form.propId?.value || candidates[0]?.id || '';
+    const prop = candidates.some(m => m.id === propId) ? store.getPropertyById(propId) : null;
+    if (!prop) { MachirikuApp.showToast('対象店舗を選んでください。'); return; }
+    const meta = getCouponPropertyMeta(prop, appState);
+    const isUnlimited = Boolean(form.unlimited?.checked);
+    const usageMode = form.usageMode?.value === 'multi' ? 'multi' : 'once';
+    const minSpendRaw = form.minSpend?.value ? String(form.minSpend.value).trim() : '';
+    const conditionNote = form.conditionNote?.value ? String(form.conditionNote.value).trim() : '';
+    const rules = form.rules
+      ? (Array.isArray(form.rules) || form.rules.length !== undefined
+          ? Array.from(form.rules).filter(r => r && r.checked).map(r => r.value)
+          : (form.rules.checked ? [form.rules.value] : []))
+      : [];
+    const fallbackCondition = form.condition?.value || '';
+    const conditionParts = [usageMode === 'multi' ? '期間中何度でも可' : '1人1回まで'];
+    if (minSpendRaw && Number.isFinite(Number(minSpendRaw)) && Number(minSpendRaw) > 0) {
+      conditionParts.push(`お会計${Math.floor(Number(minSpendRaw)).toLocaleString('ja-JP')}円以上`);
+    }
+    rules.forEach(r => conditionParts.push(r));
+    if (conditionNote) conditionParts.push(conditionNote);
+    const conditionText = fallbackCondition || conditionParts.join(' / ');
+
     store.createCoupon({
       propId: prop.id,
-      storeName: prop.storePlan?.storeName || prop.title,
-      title: form.title.value,
-      type: form.type.value,
-      discountValue: form.discountValue.value,
+      storeName: meta.storeName,
+      title: String(form.title?.value || '').trim(),
+      type: form.type?.value || 'percent',
+      discountValue: form.discountValue?.value || '',
       targetType: targetVal,
       targetLabel: label,
-      maxLimit: form.maxLimit.value,
-      expireDate: form.expireDate.value,
-      condition: form.condition.value
+      unlimited: isUnlimited,
+      maxLimit: isUnlimited ? null : form.maxLimit?.value,
+      expireDate: form.expireDate?.value || '',
+      usageMode,
+      minSpend: minSpendRaw === '' ? null : Number(minSpendRaw),
+      rules,
+      conditionNote,
+      condition: conditionText
     });
 
-    MachirikuApp.showToast("新しいクーポンを発行・配布開始しました。");
+    MachirikuApp.showToast(
+      targetVal === 'survey_respondent'
+        ? 'アンケート用クーポンを登録しました'
+        : '新しいクーポンを発行・配布開始しました'
+    );
     MachirikuApp.navigate('s28');
   }
 
   function handleRedeemCoupon(couponId) {
     const res = store.redeemCoupon(couponId);
     if (res.success) {
+      const isMulti = res.coupon?.usageMode === 'multi';
       const stamp = document.getElementById("used-stamp-mark");
-      if (stamp) stamp.classList.add("is-stamped");
-      MachirikuApp.showToast("クーポンを利用しました。 ご利用ありがとうございました");
+      if (stamp && !isMulti) {
+        stamp.classList.add("is-stamped");
+        stamp.removeAttribute("aria-hidden");
+      }
+      MachirikuApp.showToast(
+        isMulti
+          ? `クーポンを利用しました（累計 ${res.coupon.usedCount}回目）`
+          : "クーポンを利用しました。 ご利用ありがとうございました"
+      );
       setTimeout(() => {
         MachirikuApp.navigate('s30');
       }, 1500);
@@ -7031,6 +8258,7 @@ window.MachirikuScreens = (function() {
     setRating,
     handleSurveyResponseSubmit,
     handleCreateCouponSubmit,
+    initS29,
     handleRedeemCoupon,
     handleApplyPr,
     markAllNotifsRead,

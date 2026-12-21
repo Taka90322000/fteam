@@ -2001,6 +2001,43 @@ window.MachirikuStore = (function() {
   }
 
   function createCoupon(couponData) {
+    const isUnlimited = couponData.unlimited === true || couponData.maxLimit === null;
+    const rawLimit = Number(couponData.maxLimit);
+    const parsedLimit = isUnlimited
+      ? null
+      : (Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 100);
+    const now = new Date();
+    const localStartDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const rawMinSpend = couponData.minSpend;
+    const parsedMinSpend = (rawMinSpend !== undefined && rawMinSpend !== null && String(rawMinSpend).trim() !== "" && Number.isFinite(Number(rawMinSpend)) && Number(rawMinSpend) > 0)
+      ? Math.floor(Number(rawMinSpend))
+      : null;
+
+    const isSurveyReward = couponData.targetType === "survey_respondent";
+    const isAllCitizens = couponData.targetType === "all_citizens" || couponData.targetType === "all_residents";
+    const isVoters = couponData.targetType === "all_voters";
+
+    const recipientIds = [];
+    if (!isSurveyReward) {
+      if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
+        state.userReceivedCoupons = {};
+      }
+      const demoResidentId = String(state.users?.resident?.id || data.USERS?.resident?.id || "usr-res-01");
+      const isLoggedIn = typeof state.currentUser?.isLoggedIn === "boolean"
+        ? state.currentUser.isLoggedIn
+        : (typeof document !== "undefined" && document.body?.getAttribute("data-authenticated") === "true");
+      const activeResidentId = state.currentUser?.role === "resident" ? getActiveUserAccountId() : null;
+      const demoVoted = Boolean(couponData.propId && state.users?.resident?.votedProps?.[couponData.propId]);
+      const activeVoted = Boolean(activeResidentId && couponData.propId && state.currentUser?.votedProps?.[couponData.propId]);
+
+      if (isAllCitizens || (isVoters && (!isLoggedIn || demoVoted))) {
+        recipientIds.push(demoResidentId);
+      }
+      if (activeResidentId && !recipientIds.includes(activeResidentId) && (isAllCitizens || (isVoters && (!isLoggedIn || activeVoted)))) {
+        recipientIds.push(activeResidentId);
+      }
+    }
+
     const newCoupon = {
       id: "cpn-" + Date.now(),
       propId: couponData.propId,
@@ -2010,12 +2047,17 @@ window.MachirikuStore = (function() {
       typeLabel: couponData.type === "percent" ? "割引率" : (couponData.type === "amount" ? "割引額" : "無料サービス"),
       discountValue: couponData.discountValue,
       condition: couponData.condition,
+      usageMode: couponData.usageMode === "multi" ? "multi" : "once",
+      minSpend: parsedMinSpend,
+      rules: Array.isArray(couponData.rules) ? couponData.rules.map(r => String(r)).filter(Boolean) : [],
+      conditionNote: couponData.conditionNote ? String(couponData.conditionNote).trim() : "",
+      unlimited: isUnlimited,
       targetType: couponData.targetType,
       targetLabel: couponData.targetLabel,
-      maxLimit: Number(couponData.maxLimit) || 100,
-      issuedCount: 1,
+      maxLimit: parsedLimit,
+      issuedCount: recipientIds.length,
       usedCount: 0,
-      startDate: couponData.startDate || new Date().toISOString().slice(0, 10),
+      startDate: couponData.startDate || localStartDate,
       expireDate: couponData.expireDate || "2026-12-31",
       status: "active",
       code: "CPN-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
@@ -2024,22 +2066,24 @@ window.MachirikuStore = (function() {
 
     state.coupons.unshift(newCoupon);
 
-    // 住民ユーザーの手持ちクーポンにも即時反映（対象の場合）
-    if (state.currentUser.role === "resident") {
-      const accountId = getActiveUserAccountId();
-      if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
-        state.userReceivedCoupons = {};
-      }
-      if (!Array.isArray(state.userReceivedCoupons[accountId])) {
-        state.userReceivedCoupons[accountId] = [];
-      }
-      if (!state.userReceivedCoupons[accountId].includes(newCoupon.id)) {
-        state.userReceivedCoupons[accountId].unshift(newCoupon.id);
+    // 配布対象となる住民ウォレットへ即時反映（アンケート回答者向けは回答時に付与）
+    if (recipientIds.length > 0) {
+      recipientIds.forEach(accountId => {
+        if (!Array.isArray(state.userReceivedCoupons[accountId])) {
+          state.userReceivedCoupons[accountId] = [];
+        }
+        if (!state.userReceivedCoupons[accountId].includes(newCoupon.id)) {
+          state.userReceivedCoupons[accountId].unshift(newCoupon.id);
+        }
+      });
+      const demoResidentId = String(state.users?.resident?.id || data.USERS?.resident?.id || "usr-res-01");
+      if (state.users?.resident && Array.isArray(state.userReceivedCoupons[demoResidentId])) {
+        state.users.resident.receivedCoupons = [...state.userReceivedCoupons[demoResidentId]];
       }
       syncActiveResidentWallet();
     }
 
-    notify();
+    notify('coupon_create', { couponId: newCoupon.id });
     return newCoupon;
   }
 
@@ -2057,9 +2101,11 @@ window.MachirikuStore = (function() {
     if (Number.isFinite(limit) && limit > 0 && (Number(cpn.usedCount) || 0) >= limit) {
       return { success: false, code: "LIMIT_REACHED", message: "このクーポンは利用上限に達しました" };
     }
-    if (cpn.isUsedByCurrentUser) return { success: false, code: "ALREADY_USED", message: "このクーポンは既にご利用済みです" };
+    if (cpn.usageMode !== "multi" && cpn.isUsedByCurrentUser) return { success: false, code: "ALREADY_USED", message: "このクーポンは既にご利用済みです" };
 
-    cpn.isUsedByCurrentUser = true;
+    if (cpn.usageMode !== "multi") {
+      cpn.isUsedByCurrentUser = true;
+    }
     cpn.usedCount = (Number(cpn.usedCount) || 0) + 1;
     cpn.redeemedAt = new Date().toLocaleString("ja-JP");
 

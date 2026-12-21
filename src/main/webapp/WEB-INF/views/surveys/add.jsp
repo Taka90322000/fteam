@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート作成・編集 | マチリク" />
   <jsp:param name="description" value="業種別テンプレートや独自設問（選択式・任意自由記述）を設定し、来店後アンケートを下書き保存します。" />
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v21" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
 </jsp:include>
 
     <section id="b05-section" class="screen-view b05-view" data-screen="B05">
@@ -112,7 +112,7 @@
                   <div class="b05-field">
                     <div class="b05-field-label-row">
                       <label class="b05-field-label" for="b05-coupon-select">回答お礼クーポン <span class="b05-badge-opt">任意</span></label>
-                      <a id="b05-new-coupon-link" class="b05-new-coupon-btn" href="${pageContext.request.contextPath}/index.jsp#s29" target="_blank" rel="noopener noreferrer" aria-label="クーポンを新規作成する（別タブで開く）">
+                      <a id="b05-new-coupon-link" class="b05-new-coupon-btn" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponAdd.action" target="_blank" rel="noopener noreferrer" aria-label="クーポンを新規作成する（別タブで開く）">
                         <span>クーポンを新規作成する</span>
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
                       </a>
@@ -218,5 +218,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s23" />
-  <jsp:param name="assetVersion" value="20261212_survey_v21" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
 </jsp:include>

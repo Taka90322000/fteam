@@ -42,6 +42,9 @@ window.MachirikuApp = (function() {
         });
         return;
       }
+      if (change.type === 'coupon_create' && currentScreenId === 's29') {
+        return;
+      }
       renderCurrentScreen(change.type !== 'role' && change.type !== 'reset');
       if (change.resetForm) {
         const keyword = document.getElementById('search-keyword');
@@ -202,7 +205,8 @@ window.MachirikuApp = (function() {
     s26: '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     r03: '/jp/machiriku/servlet/survey/SurveyAnswer.action',
     s27: '/jp/machiriku/servlet/survey/SurveyResult.action',
-    b07: '/jp/machiriku/servlet/survey/SurveyResult.action'
+    b07: '/jp/machiriku/servlet/survey/SurveyResult.action',
+    s29: '/jp/machiriku/servlet/coupon/CouponAdd.action'
   };
 
   function resolveJspRoutePath(screenId, params = {}) {
@@ -620,6 +624,14 @@ window.MachirikuApp = (function() {
       return;
     }
 
+    if (fixedScreen && window.MachirikuCouponPages && typeof window.MachirikuCouponPages.supports === 'function' && window.MachirikuCouponPages.supports(fixedScreen)) {
+      window.MachirikuCouponPages.hydrate(fixedScreen, currentParams);
+      renderedScreenId = fixedScreen;
+      updateSubnavActive();
+      updateDocumentTitle();
+      return;
+    }
+
     if (fixedScreen && window.MachirikuPropertyPages && typeof window.MachirikuPropertyPages.hydrate === 'function') {
       window.MachirikuPropertyPages.hydrate(fixedScreen, currentParams);
       renderedScreenId = fixedScreen;
@@ -693,6 +705,10 @@ window.MachirikuApp = (function() {
       }
     } else if (currentScreenId === "s25") {
       initS25Qr();
+    } else if (currentScreenId === "s29") {
+      if (typeof screens.initS29 === 'function') {
+        screens.initS29();
+      }
     }
 
     updateSubnavActive();
@@ -727,7 +743,8 @@ window.MachirikuApp = (function() {
     s26: '来店後アンケート回答 | マチリク',
     r03: '来店後アンケート回答 | マチリク',
     s27: '来店アンケート集計 | マチリク',
-    b07: '来店アンケート集計 | マチリク'
+    b07: '来店アンケート集計 | マチリク',
+    s29: 'クーポンをつくる | マチリク'
   };
 
   function updateDocumentTitle() {
@@ -989,7 +1006,9 @@ window.MachirikuApp = (function() {
       s25: 's22',
       b06: 's22',
       s27: 's22',
-      b07: 's22'
+      b07: 's22',
+      s29: 's28',
+      s31: 's30'
     };
     return aliases[activeScreen] === tabHashScreenId;
   }

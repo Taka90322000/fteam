@@ -2679,7 +2679,7 @@ window.MACHIRIKU_DATA = (function() {
       discountValue: "50円引き",
       condition: "次回ご来店時・ドリンク全品対象（1会計1回まで）",
       targetType: "survey_respondent",
-      targetLabel: "来店後アンケートに回答したお客様",
+      targetLabel: "来店後アンケートの回答者",
       maxLimit: 200,
       issuedCount: 4,
       usedCount: 2,

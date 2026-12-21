@@ -3,7 +3,7 @@
   <jsp:param name="title" value="出店応募詳細 | マチリク" />
   <jsp:param name="description" value="事業主から届いた出店応募の詳細、保有資格の確認、面談調整や承認・返信を行います。" />
   <jsp:param name="pageScreenId" value="o10" />
-  <jsp:param name="assetVersion" value="20261212_survey_v21" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
 </jsp:include>
 
     <section id="o10-empty-state" class="screen-view empty-state" data-screen="O10" hidden>
@@ -84,5 +84,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="o10" />
-  <jsp:param name="assetVersion" value="20261212_survey_v21" />
+  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v2" />
 </jsp:include>
