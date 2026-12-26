@@ -9,7 +9,7 @@ window.MachirikuScreens = (function() {
   const PAGE_COPY = {
     S01: ["空き店舗を探す", ""],
     S03: ["欲しいお店に投票", "第1希望は必須です。第2・第3希望も選べます。"],
-    S04: ["フォローしている物件", ""], S05: ["開店のようす", "投票した物件の、その後を確認できます。"],
+    S04: ["フォローしている物件", "気になる空き店舗の要望や、開店の動きをまとめて確認できます。"], S05: ["開店のようす", "投票した物件の、その後を確認できます。"],
     S06: ["お知らせ", ""], S07: ["地域の需要", "物件ごとの投票と、希望業種を確認できます。"],
     S08: ["出店を申し込む", "出店したいお店の内容をオーナーに伝えます。"],
     S09: ["出店の申し込み", ""], S10: ["申し込みの詳細", ""],
@@ -83,6 +83,7 @@ window.MachirikuScreens = (function() {
     '#s02': '/property/detail.jsp',
     '#s03': '/property/vote.jsp',
     '#r01': '/property/vote.jsp',
+    '#s04': '/jp/machiriku/servlet/follow/FollowList.action',
     '#s05': '/matching/progress.jsp',
     '#s08': '/property/apply.jsp',
     '#b01': '/property/apply.jsp',
@@ -1841,48 +1842,941 @@ window.MachirikuScreens = (function() {
   // =========================================================================
   // S04: フォロー物件一覧 (地域住民)
   // =========================================================================
-  function renderS04() {
+  const S04_RECENT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+  let s04ActiveFilter = 'all';
+  let s04ActiveSort = 'updated';
+  let s04SelectedPropId = null;
+  let s04LastRemoved = null;
+  let s04SnackbarTimer = 0;
+  let s04SnackbarPaused = false;
+  let s04LastTriggerEl = null;
+  let s04HintFallbackBound = false;
+
+  const S04_PLACEHOLDER_SVG = `
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect>
+      <circle cx="8.5" cy="10.5" r="1.5"></circle>
+      <polyline points="21 15 16 10 5 19"></polyline>
+    </svg>
+  `;
+
+  function s04FormatArea(prop) {
+    if (prop.areaTsubo != null && prop.areaTsubo !== '') {
+      return `${prop.areaTsubo}坪`;
+    }
+    if (prop.areaSqm != null && prop.areaSqm !== '') {
+      return `${prop.areaSqm}㎡`;
+    }
+    return '—';
+  }
+
+  function s04FormatRentTile(prop, isProgress) {
+    if (isProgress && (prop.status === 'preparing' || prop.status === 'opened')) {
+      return '成約済み';
+    }
+    if (prop.rent == null || Number.isNaN(Number(prop.rent))) {
+      return '要確認';
+    }
+    return `${formatRent(prop.rent)}万円`;
+  }
+
+  function s04IsProgressProp(prop, state) {
+    if (!prop) return false;
+    if (['agreed', 'preparing', 'opened'].includes(prop.status)) return true;
+    if (prop.storePlan) return true;
+    return (state.openingPlans || []).some(pl => pl && pl.propId === prop.id && pl.publicationStatus === 'PUBLISHED');
+  }
+
+  function s04ResolveStoreName(prop, state) {
+    const publishedPlan = (state.openingPlans || []).find(
+      pl => pl && pl.propId === prop.id && pl.publicationStatus === 'PUBLISHED' && String(pl.storeName || '').trim()
+    );
+    const anyName = String(
+      prop.storePlan?.storeName ||
+      publishedPlan?.storeName ||
+      prop.contractedStoreName ||
+      ''
+    ).trim();
+    return anyName && anyName !== prop.title ? anyName : '';
+  }
+
+  function s04GetDateMs(value) {
+    if (!value) return 0;
+    const ms = Date.parse(String(value));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function s04BuildRelativeNote(prop, state, isProgress, storeName, latestMeta = {}) {
+    const plans = (state.openingPlans || []).filter(pl => pl && pl.propId === prop.id && pl.publicationStatus === 'PUBLISHED');
+    const latestPlan = plans.slice().sort((a, b) => s04GetDateMs(b.publishedAt || b.updatedAt || b.createdAt) - s04GetDateMs(a.publishedAt || a.updatedAt || a.createdAt))[0];
+    const propCoupons = (state.coupons || []).filter(c => c && c.propId === prop.id && c.status === 'active');
+
+    if (isProgress) {
+      const openDate = prop.storePlan?.openDate || latestPlan?.openDate || '';
+      if (prop.status === 'opened') {
+        return propCoupons.length > 0
+          ? '営業中・利用できるクーポン配信あり'
+          : (openDate ? `${openDate.replace(/-/g, '/')} 開店済み` : '営業中・開店のようすを公開中');
+      }
+      if (openDate) {
+        return propCoupons.length > 0
+          ? `${openDate.replace(/-/g, '/')} オープン予定・限定クーポン配信あり`
+          : `${openDate.replace(/-/g, '/')} オープン予定・準備状況を確認できます`;
+      }
+      if (latestPlan?.title) {
+        return `最新レポート：${latestPlan.title}`;
+      }
+      return storeName ? `${storeName} の開店準備が進んでいます` : '開店準備の続報を確認できます';
+    }
+
+    const { latestNotifMs = 0, latestVoiceMs = 0, latestAppMs = 0 } = latestMeta;
+    const relatedNotifs = (state.notifications || []).filter(
+      n => n && n.type !== 'vote' && (n.propId === prop.id || n.linkParams?.id === prop.id || n.linkParams?.propId === prop.id)
+    );
+    if (relatedNotifs.length > 0 && latestNotifMs >= Math.max(latestVoiceMs, latestAppMs)) {
+      const latestNotif = relatedNotifs[0];
+      if (latestNotif.title) return latestNotif.title;
+    }
+
+    const relatedApps = (state.applications || []).filter(a => a && a.propId === prop.id && a.status !== 'rejected' && a.status !== 'withdrawn');
+    if (relatedApps.length > 0) {
+      return `出店応募・相談 ${relatedApps.length}件`;
+    }
+
+    const voices = Array.isArray(prop.residentVoices) ? prop.residentVoices : [];
+    if (voices.length > 0) {
+      return `住民の声 ${voices.length}件`;
+    }
+
+    const votesCount = Number(prop.votesCount || 0);
+    if (votesCount > 0) {
+      return `住民からの要望 ${votesCount.toLocaleString('ja-JP')}票を集計中`;
+    }
+    return '現在、要望投票を受付中';
+  }
+
+  function s04FormatShortDate(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}/${m}/${day}更新`;
+  }
+
+  function s04ResolveUserVote(prop, state) {
+    const entry = state.currentUser?.votedProps?.[prop.id];
+    if (!entry) return null;
+    const rawRanks = Array.isArray(entry.ranks) ? entry.ranks.filter(Boolean) : [];
+    const labels = rawRanks.map(subcatId => {
+      if (data.SUBCATS?.[subcatId]?.name) return data.SUBCATS[subcatId].name;
+      const hit = (prop.topDemands || []).find(d => d && d.subcatId === subcatId);
+      return hit?.label || '';
+    }).filter(Boolean);
+    return {
+      labels,
+      primaryLabel: labels[0] || '',
+      hasMultiple: labels.length > 1,
+      date: entry.date || '',
+      cardText: labels[0]
+        ? `自分の投票：${labels[0]}${labels.length > 1 ? ' ほか' : ''}`
+        : 'この物件に投票済み',
+      detailText: labels.length
+        ? `自分の投票：${labels.map((l, idx) => `第${idx + 1}希望 ${l}`).join(' ／ ')}`
+        : 'この物件に投票済みです'
+    };
+  }
+
+  function s04ShortStatusLabel(prop, isProgress) {
+    if (!prop) return isProgress ? '開店準備中' : '要望受付中';
+    if (prop.status === 'opened') return '開店済';
+    if (prop.status === 'preparing') return '開店準備中';
+    if (prop.status === 'agreed') return '契約手続き中';
+    if (prop.status === 'reviewing') return '出店審査中';
+    if (prop.status === 'listed' || prop.status === 'voting') return '要望受付中';
+    const raw = String(prop.statusLabel || '').trim();
+    if (!raw || raw === '募集中') return isProgress ? '開店準備中' : '要望受付中';
+    const stripped = raw.replace(/[（(][^）)]*[）)]\s*$/, '').trim();
+    return stripped === '募集中' ? '要望受付中' : (stripped || raw);
+  }
+
+  function s04BuildItem(prop, state, followIndex) {
+    const isProgress = s04IsProgressProp(prop, state);
+    const storeName = s04ResolveStoreName(prop, state);
+    const demands = (prop.topDemands || [])
+      .filter(d => (Number(d.votes) || 0) > 0)
+      .slice()
+      .sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0) || (Number(b.votes) || 0) - (Number(a.votes) || 0));
+
+    const topDemand = demands[0] || null;
+    const rawVotesCount = Number(prop.votesCount);
+    const totalVotes = Number.isFinite(rawVotesCount) && rawVotesCount >= 0
+      ? rawVotesCount
+      : demands.reduce((acc, d) => acc + (Number(d.votes) || 0), 0);
+    const topVotes = topDemand ? (Number(topDemand.votes) || 0) : 0;
+    const topRatio = topVotes > 0 ? Math.min(100, Math.round((topVotes / Math.max(1, totalVotes)) * 100)) : 0;
+
+    const rawCover = prop.coverImage || (prop.gallery && prop.gallery[0] && (prop.gallery[0].url || prop.gallery[0].localPath)) || '';
+    const resolvedCover = rawCover ? resolveAssetUrl(rawCover) : '';
+    const hasImage = Boolean(rawCover) && rawCover !== IMAGE_PLACEHOLDER && !failedImages.has(rawCover) && !failedImages.has(resolvedCover);
+
+    const statusLabel = prop.statusLabel || (isProgress ? (prop.status === 'opened' ? '開店済' : '開店準備中') : '要望受付中');
+    const shortStatusLabel = s04ShortStatusLabel(prop, isProgress);
+    const showStoreDecided = isProgress && Boolean(storeName);
+
+    const userVote = s04ResolveUserVote(prop, state);
+    const latestPlanMs = (state.openingPlans || [])
+      .filter(pl => pl && pl.propId === prop.id && pl.publicationStatus === 'PUBLISHED')
+      .reduce((max, pl) => Math.max(max, s04GetDateMs(pl.publishedAt || pl.updatedAt || pl.createdAt)), 0);
+    const storePlanMs = s04GetDateMs(prop.storePlan?.publishedAt || prop.storePlan?.updatedAt);
+    const latestNotifMs = (state.notifications || [])
+      .filter(n => n && n.type !== 'vote' && (n.propId === prop.id || n.linkParams?.id === prop.id || n.linkParams?.propId === prop.id))
+      .reduce((max, n) => Math.max(max, s04GetDateMs(n.createdAt || n.date)), 0);
+    const latestVoiceMs = (prop.residentVoices || []).reduce((max, v) => Math.max(max, s04GetDateMs(v?.date)), 0);
+    const latestAppMs = (state.applications || [])
+      .filter(a => a && a.propId === prop.id)
+      .reduce((max, a) => Math.max(max, s04GetDateMs(a.updatedAt || a.submittedAt || a.createdAt)), 0);
+    const propUpdatedMs = s04GetDateMs(prop.updatedAt);
+    const propertyUpdatedMs = Math.max(latestPlanMs, storePlanMs, latestNotifMs, latestVoiceMs, latestAppMs, propUpdatedMs);
+    const sourceUpdatedMs = s04GetDateMs(prop.source?.listingUpdatedAt || prop.source?.retrievedAt);
+    const updatedAtMs = propertyUpdatedMs || sourceUpdatedMs;
+    const nowMs = Date.now();
+    const isRecentUpdate = propertyUpdatedMs > 0 && (nowMs - propertyUpdatedMs) <= S04_RECENT_WINDOW_MS && (propertyUpdatedMs - nowMs) <= 86400000;
+
+    const meta = typeof store.getFollowedMeta === 'function' ? store.getFollowedMeta(prop.id) : null;
+    const followedAtMs = s04GetDateMs(meta?.followedAt);
+
+    const ranking = demands.slice(0, 3).map((d, idx) => ({
+      label: `${idx + 1}位 ${d.label || data.SUBCATS[d.subcatId]?.name || '希望業種'}`,
+      votes: `${Number(d.votes || 0).toLocaleString('ja-JP')}票`
+    }));
+
+    return {
+      id: prop.id,
+      prop,
+      title: prop.title || '物件名未設定',
+      address: prop.address || '住所未設定',
+      statusGroup: isProgress ? 'progress' : 'recruiting',
+      statusLabel,
+      shortStatusLabel,
+      showStoreDecided,
+      score: Number(prop.demandScore || 0),
+      demandBoxLabel: showStoreDecided ? '出店決定・予定店舗' : 'いま1位の要望',
+      topDemandLabel: showStoreDecided
+        ? storeName
+        : (topDemand ? (topDemand.label || data.SUBCATS[topDemand.subcatId]?.name || '希望業種') : 'まだ投票がありません'),
+      topVotes: showStoreDecided ? 0 : topVotes,
+      totalVotes,
+      ratio: showStoreDecided ? 100 : topRatio,
+      userVote,
+      userVoted: Boolean(userVote),
+      updateNote: s04BuildRelativeNote(prop, state, isProgress, storeName, { latestNotifMs, latestVoiceMs, latestAppMs }),
+      updatedDateText: s04FormatShortDate(updatedAtMs),
+      isRecentUpdate,
+      areaText: s04FormatArea(prop),
+      rentText: s04FormatRentTile(prop, isProgress),
+      imageUrl: hasImage ? resolvedCover : '',
+      hasImage,
+      ranking,
+      updatedAtMs,
+      followedAtMs,
+      followIndex,
+      hasProgressPage: isProgress
+    };
+  }
+
+  function s04GetItems() {
     const state = store.getState();
-    const followedIds = state.currentUser.followedProps || [];
-    const followedProps = state.properties.filter(p => followedIds.includes(p.id));
+    const followedIds = Array.isArray(state.currentUser?.followedProps) ? state.currentUser.followedProps : [];
+    const items = [];
+    followedIds.forEach((id, idx) => {
+      const prop = state.properties.find(p => p && p.id === id);
+      if (prop) {
+        items.push(s04BuildItem(prop, state, idx));
+      }
+    });
+    return items;
+  }
 
-    return `
-      <section class="screen-view s04-view" data-screen="S04">
-        ${renderHeaderBanner("S04", "フォローした空き店舗", "地域住民", "あなたが関心を持ってフォローした物件の一覧です。住民投票の進捗や出店事業主決定の通知が届きます。")}
+  function s04SupportsPopover() {
+    return typeof HTMLElement !== 'undefined' && Object.hasOwn(HTMLElement.prototype, 'popover');
+  }
 
-        ${followedProps.length === 0 ? `
-          <div class="detail-card" style="text-align:center; padding:3rem 1.5rem;">
-            
-            <h3 style="font-size:1.15rem; font-weight:800; margin-bottom:0.5rem;">フォローしている物件はありません</h3>
-            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:1.5rem;">
-              物件詳細画面の「 物件をフォローする」ボタンを押すと、この一覧に追加され開店までの進捗通知を受け取れます。
-            </p>
-            <a href="#s01" class="btn-primary">物件をさがす</a>
+  function s04Announce(message) {
+    if (typeof document === 'undefined') return;
+    if (typeof document.ariaNotify === 'function') {
+      document.ariaNotify(message);
+      return;
+    }
+    const announcer = document.getElementById('s04-live-announcer');
+    if (announcer) {
+      announcer.textContent = '';
+      setTimeout(() => {
+        announcer.textContent = message;
+      }, 30);
+    }
+  }
+
+  function s04ClearSnackbarTimer() {
+    if (s04SnackbarTimer) {
+      clearTimeout(s04SnackbarTimer);
+      s04SnackbarTimer = 0;
+    }
+  }
+
+  function s04ScheduleSnackbarHide() {
+    s04ClearSnackbarTimer();
+    if (s04SnackbarPaused) return;
+    s04SnackbarTimer = setTimeout(() => {
+      const snackbar = document.getElementById('s04-snackbar');
+      if (snackbar && snackbar.contains(document.activeElement)) return;
+      s04HideSnackbar(false);
+    }, 6000);
+  }
+
+  function s04HideSnackbar(restoreFocus = false) {
+    s04ClearSnackbarTimer();
+    const snackbar = document.getElementById('s04-snackbar');
+    if (!snackbar) return;
+    const hadFocus = snackbar.contains(document.activeElement);
+    if (s04SupportsPopover() && typeof snackbar.hidePopover === 'function') {
+      try {
+        if (snackbar.matches(':popover-open')) {
+          snackbar.hidePopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.remove('is-visible');
+    if (restoreFocus && hadFocus && s04LastTriggerEl && s04LastTriggerEl.isConnected) {
+      s04LastTriggerEl.focus();
+    }
+  }
+
+  function s04ShowSnackbar(message, canUndo = false) {
+    const snackbar = document.getElementById('s04-snackbar');
+    const textEl = document.getElementById('s04-snackbar-text');
+    const undoBtn = document.getElementById('s04-btn-undo');
+    if (!snackbar || !textEl) return;
+
+    const dialog = document.getElementById('s04-detail-dialog');
+    if (dialog && dialog.open) return;
+
+    textEl.textContent = message;
+    if (undoBtn) {
+      undoBtn.hidden = !canUndo;
+    }
+    if (s04SupportsPopover() && typeof snackbar.showPopover === 'function') {
+      try {
+        if (!snackbar.matches(':popover-open')) {
+          snackbar.showPopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.add('is-visible');
+    s04Announce(canUndo ? `${message}。元に戻す操作が利用できます。` : message);
+    s04SnackbarPaused = false;
+    s04ScheduleSnackbarHide();
+  }
+
+  function s04BindDialogLightDismiss(dialog) {
+    if (!dialog || dialog.dataset?.lightDismissBound === 'true') return;
+    if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) return;
+    if (dialog.dataset) dialog.dataset.lightDismissBound = 'true';
+    const isOutside = (ev) => {
+      const r = dialog.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', (ev) => {
+      pressedOutside = isOutside(ev);
+    });
+    dialog.addEventListener('pointerup', (ev) => {
+      if (pressedOutside && isOutside(ev)) dialog.close('dismiss');
+    });
+  }
+
+  function s04OpenDetailModal(propId) {
+    const dialog = document.getElementById('s04-detail-dialog');
+    if (!dialog) return;
+    const item = s04GetItems().find(it => it.id === propId);
+    if (!item) return;
+
+    s04SelectedPropId = propId;
+    s04HideSnackbar(false);
+
+    const imgEl = document.getElementById('s04-detail-img');
+    const placeholderEl = document.getElementById('s04-detail-img-placeholder');
+    if (imgEl && placeholderEl) {
+      if (item.hasImage && item.imageUrl) {
+        imgEl.onload = null;
+        imgEl.onerror = () => {
+          imgEl.hidden = true;
+          placeholderEl.hidden = false;
+        };
+        imgEl.src = item.imageUrl;
+        imgEl.alt = `${item.title}の外観`;
+        imgEl.hidden = false;
+        placeholderEl.hidden = true;
+      } else {
+        imgEl.removeAttribute('src');
+        imgEl.alt = '';
+        imgEl.hidden = true;
+        placeholderEl.hidden = false;
+      }
+    }
+
+    const titleEl = document.getElementById('s04-detail-title');
+    if (titleEl) titleEl.textContent = item.title;
+    const addressEl = document.getElementById('s04-detail-address');
+    if (addressEl) addressEl.textContent = item.address;
+
+    const myVoteEl = document.getElementById('s04-detail-my-vote');
+    if (myVoteEl) {
+      if (item.userVote) {
+        myVoteEl.textContent = item.userVote.detailText;
+        myVoteEl.hidden = false;
+      } else {
+        myVoteEl.textContent = '';
+        myVoteEl.hidden = true;
+      }
+    }
+
+    const specsEl = document.getElementById('s04-detail-specs');
+    if (specsEl) {
+      const votesTileText = item.totalVotes > 0 ? `${item.totalVotes.toLocaleString('ja-JP')}票` : '受付中';
+      specsEl.innerHTML = `
+        <div class="s04-spec-tile"><span>ステータス</span><strong>${escapeHtml(item.shortStatusLabel)}</strong></div>
+        <div class="s04-spec-tile"><span>総投票数</span><strong>${escapeHtml(votesTileText)}</strong></div>
+        <div class="s04-spec-tile"><span>広さ / 賃料</span><strong>${escapeHtml(item.areaText)} / ${escapeHtml(item.rentText)}</strong></div>
+      `;
+    }
+
+    const scoreAuxVal = document.getElementById('s04-detail-score-val');
+    if (scoreAuxVal) {
+      scoreAuxVal.textContent = `${item.score.toFixed(1)}pt`;
+    }
+
+    const rankingEl = document.getElementById('s04-detail-ranking');
+    if (rankingEl) {
+      rankingEl.innerHTML = item.ranking.length
+        ? item.ranking.map(r => `<div class="s04-ranking-row"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.votes)}</strong></div>`).join('')
+        : '<p class="s04-ranking-empty">まだ投票がありません。物件詳細ページから希望業種を投票できます。</p>';
+    }
+
+    const progressLink = document.getElementById('s04-detail-progress-link');
+    if (progressLink) {
+      progressLink.hidden = !item.hasProgressPage;
+      progressLink.href = resolveScreenHref(`#s05?id=${encodeURIComponent(item.id)}`);
+    }
+
+    const detailLink = document.getElementById('s04-btn-modal-detail');
+    if (detailLink) {
+      detailLink.href = resolveDetailHref(item.id);
+    }
+
+    if (typeof dialog.showModal === 'function') {
+      dialog.returnValue = '';
+      dialog.showModal();
+    }
+  }
+
+  function s04RemoveFollow(propId, triggerEl = null) {
+    const state = store.getState();
+    const followedIds = Array.isArray(state.currentUser?.followedProps) ? state.currentUser.followedProps : [];
+    const index = followedIds.indexOf(propId);
+    if (index === -1) return;
+    const prop = state.properties.find(p => p && p.id === propId);
+    const meta = typeof store.getFollowedMeta === 'function' ? store.getFollowedMeta(propId) : null;
+    s04LastRemoved = {
+      propId,
+      index,
+      meta,
+      title: prop?.title || '選択した物件'
+    };
+    s04LastTriggerEl = triggerEl || document.activeElement || null;
+
+    const dialog = document.getElementById('s04-detail-dialog');
+    if (dialog && dialog.open) {
+      dialog.close('unfollow');
+    }
+
+    store.toggleFollowProperty(propId);
+    s04ShowSnackbar(`「${s04LastRemoved.title}」のフォローを解除しました`, true);
+  }
+
+  function s04UpdateRoleNotice() {
+    const noticeEl = document.getElementById('s04-role-notice');
+    if (!noticeEl) return;
+    const state = store.getState();
+    const curRole = String(state.currentRole || state.currentUser?.role || 'resident').toLowerCase();
+    const isResident = curRole === 'resident';
+    noticeEl.hidden = isResident;
+    if (isResident) return;
+
+    const isAuth = Boolean(window.MachirikuApp?.isUserAuthenticated?.());
+    const roleLabel = state.currentUser?.roleName || curRole;
+    const textEl = noticeEl.querySelector('[data-role-notice-text]');
+    if (textEl) {
+      textEl.textContent = isAuth
+        ? `現在【${roleLabel}】アカウントでログイン中です。この画面の主な対象ロールは【地域住民】です。`
+        : `現在【${roleLabel}】視点で表示中です。この画面の主な対象ロールは【地域住民】です。`;
+    }
+    const switchBtn = document.getElementById('s04-role-switch-btn');
+    if (switchBtn) {
+      switchBtn.hidden = isAuth;
+      if (switchBtn.dataset.bound !== 'true') {
+        switchBtn.dataset.bound = 'true';
+        switchBtn.addEventListener('click', () => {
+          if (window.MachirikuApp?.isUserAuthenticated?.()) return;
+          store.setRole('resident');
+        });
+      }
+    }
+  }
+
+  function syncS04() {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s04-section');
+    if (!section) return;
+
+    s04UpdateRoleNotice();
+
+    const items = s04GetItems();
+    const total = items.length;
+    const recCount = items.filter(it => it.statusGroup === 'recruiting').length;
+    const progCount = items.filter(it => it.statusGroup === 'progress').length;
+
+    const badgeEl = document.getElementById('s04-total-count-badge');
+    const cAll = document.getElementById('s04-count-all');
+    const cRec = document.getElementById('s04-count-recruiting');
+    const cProg = document.getElementById('s04-count-progress');
+    if (badgeEl) badgeEl.textContent = `${total}件`;
+    if (cAll) cAll.textContent = String(total);
+    if (cRec) cRec.textContent = String(recCount);
+    if (cProg) cProg.textContent = String(progCount);
+
+    section.querySelectorAll('[data-s04-filter]').forEach(btn => {
+      const isActive = btn.getAttribute('data-s04-filter') === s04ActiveFilter;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    });
+
+    const sortSelect = document.getElementById('s04-sort-select');
+    if (sortSelect && sortSelect.value !== s04ActiveSort) {
+      sortSelect.value = s04ActiveSort;
+    }
+
+    const exploreStrip = document.getElementById('s04-explore-strip');
+    if (exploreStrip) {
+      exploreStrip.hidden = total === 0;
+    }
+
+    const grid = document.getElementById('s04-property-grid');
+    if (!grid) return;
+
+    const filtered = items
+      .filter(it => s04ActiveFilter === 'all' || it.statusGroup === s04ActiveFilter)
+      .slice()
+      .sort((a, b) => {
+        if (s04ActiveSort === 'votes') return b.totalVotes - a.totalVotes || b.updatedAtMs - a.updatedAtMs || a.followIndex - b.followIndex;
+        if (s04ActiveSort === 'updated') return b.updatedAtMs - a.updatedAtMs || b.totalVotes - a.totalVotes || a.followIndex - b.followIndex;
+        if (a.followedAtMs && b.followedAtMs && a.followedAtMs !== b.followedAtMs) {
+          return a.followedAtMs - b.followedAtMs;
+        }
+        return a.followIndex - b.followIndex;
+      });
+
+    if (filtered.length === 0) {
+      const homeHref = resolveScreenHref('#s01');
+      grid.innerHTML = total === 0
+        ? `
+          <div class="s04-empty-state">
+            <h2>フォローしている物件はまだありません</h2>
+            <p>物件詳細画面の「開店のようすをフォローする」ボタンを押すと、要望の集まりや開店の動きをここで追えます。</p>
+            <a class="s04-btn-primary" href="${escapeHtml(homeHref)}">空き店舗を探しに行く</a>
           </div>
-        ` : `
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:1.25rem;">
-            ${followedProps.map(p => `
-              <div class="property-card" onclick="MachirikuApp.navigate('s02', { id: '${p.id}' })">
-                <div class="card-top-badges">
-                  <span class="badge-status status-${p.status}">${p.statusLabel}</span>
-                </div>
-                <div style="height:160px; overflow:hidden;">
-                  ${renderPropertyImage(p, 'style="width:100%; height:100%; object-fit:cover;"')}
-                </div>
-                <div style="padding:1rem;">
-                  <h3 style="font-size:1.05rem; font-weight:800; margin-bottom:0.35rem;">${escapeHtml(p.title)}</h3>
-                  <div style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.75rem;">${escapeHtml(p.address)}</div>
-                  <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span style="font-size:0.875rem; font-weight:700; color:var(--primary-700);"> 需要スコア: ${p.demandScore}pt</span>
-                    <span class="btn-header-action" style="font-size:0.875rem;">詳細へ </span>
-                  </div>
+        `
+        : `
+          <div class="s04-empty-state">
+            <h2>該当するステータスの物件はありません</h2>
+            <p>他の絞り込みに切り替えるか、別の物件を探してみてください。</p>
+            <button type="button" class="s04-btn-primary" data-s04-show-all="true">すべてのフォロー物件を見る</button>
+          </div>
+        `;
+      return;
+    }
+
+    grid.innerHTML = filtered.map(item => `
+      <article class="s04-prop-card" data-prop-id="${escapeHtml(item.id)}">
+        <div class="s04-prop-media${item.hasImage ? '' : ' is-empty'}">
+          ${item.hasImage
+            ? `<img src="${escapeHtml(item.imageUrl)}" alt="${escapeHtml(item.title)}の外観" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+            : `<div class="s04-media-placeholder" aria-hidden="true">${S04_PLACEHOLDER_SVG}<span>写真未登録</span></div>`}
+          <div class="s04-media-overlay-top">
+            <span class="s04-status-pill${item.statusGroup === 'progress' ? ' is-prep' : ''}" title="${escapeHtml(item.statusLabel)}">
+              <span class="s04-status-dot" aria-hidden="true"></span>
+              <span class="s04-status-text">${escapeHtml(item.shortStatusLabel)}</span>
+            </span>
+            <span class="s04-follow-action-wrap">
+              <button type="button" class="s04-follow-icon-btn" data-s04-unfollow-id="${escapeHtml(item.id)}" aria-pressed="true" aria-label="${escapeHtml(item.title)}：フォロー中（クリックで解除）">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+              <span class="s04-icon-tooltip" aria-hidden="true">フォロー中（クリックで解除）</span>
+            </span>
+          </div>
+        </div>
+        <div class="s04-prop-body">
+          <div class="s04-prop-title-block">
+            <h2 class="s04-prop-name">
+              <button type="button" class="s04-card-trigger" data-s04-open-id="${escapeHtml(item.id)}">${escapeHtml(item.title)}</button>
+            </h2>
+            <div class="s04-prop-address">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                <circle cx="12" cy="10" r="3"></circle>
+              </svg>
+              <span>${escapeHtml(item.address)}</span>
+            </div>
+            ${item.userVote ? `
+              <div class="s04-my-vote-badge is-voted" title="${escapeHtml(item.userVote.detailText)}">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span>${escapeHtml(item.userVote.cardText)}</span>
+              </div>
+            ` : `
+              <div class="s04-my-vote-badge is-unvoted">
+                <span>未投票</span>
+              </div>
+            `}
+          </div>
+          <div class="s04-demand-box">
+            <div class="s04-demand-row">
+              <span class="s04-demand-label">${escapeHtml(item.demandBoxLabel)}</span>
+            </div>
+            <div class="s04-demand-top-line">
+              <span class="s04-demand-category">${escapeHtml(item.topDemandLabel)}</span>
+              ${item.topVotes > 0 ? `<span class="s04-demand-votes">${item.topVotes.toLocaleString('ja-JP')}票<small class="s04-demand-share">（全体の${item.ratio}%）</small></span>` : ''}
+            </div>
+            <div class="s04-demand-bar-track" aria-hidden="true">
+              <div class="s04-demand-bar-fill" style="width:${item.ratio}%;"></div>
+            </div>
+            <div class="s04-update-note${item.isRecentUpdate ? ' is-recent' : ''}">
+              ${item.isRecentUpdate ? '<span class="s04-update-dot" aria-hidden="true"></span><span class="s04-new-badge">新着</span>' : ''}
+              <span class="s04-update-text">${escapeHtml(item.updateNote)}</span>
+            </div>
+          </div>
+          <div class="s04-prop-footer">
+            <div class="s04-footer-meta">
+              <span class="s04-footer-votes">${item.totalVotes > 0 ? `総投票 <strong>${item.totalVotes.toLocaleString('ja-JP')}票</strong>` : '投票受付中'}</span>
+              ${item.updatedDateText ? `<span class="s04-footer-sep" aria-hidden="true">・</span><span class="s04-footer-date">${escapeHtml(item.updatedDateText)}</span>` : ''}
+            </div>
+            <span class="s04-detail-link" aria-hidden="true">
+              物件を見る
+              <svg viewBox="0 0 24 24">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </span>
+          </div>
+        </div>
+      </article>
+    `).join('');
+
+    grid.querySelectorAll('.s04-prop-media img').forEach(img => {
+      img.addEventListener('error', () => {
+        const media = img.closest('.s04-prop-media');
+        if (!media) return;
+        failedImages.add(img.getAttribute('src') || '');
+        img.remove();
+        media.classList.add('is-empty');
+        const placeholder = document.createElement('div');
+        placeholder.className = 's04-media-placeholder';
+        placeholder.setAttribute('aria-hidden', 'true');
+        placeholder.innerHTML = `${S04_PLACEHOLDER_SVG}<span>写真未登録</span>`;
+        media.insertBefore(placeholder, media.firstChild);
+      }, { once: true });
+    });
+  }
+
+  function renderS04() {
+    const homeHref = resolveScreenHref('#s01');
+    return `
+      <section class="screen-view s04-view" id="s04-section" data-screen="S04">
+        <div class="s04-shell">
+          <nav class="s04-breadcrumb" aria-label="パンくずリスト">
+            <a class="s04-breadcrumb-link" href="${escapeHtml(homeHref)}">ホーム</a>
+            <span class="s04-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <span class="s04-breadcrumb-current" aria-current="page">フォローしている物件</span>
+          </nav>
+
+          <div class="s04-page-head">
+            <div>
+              <div class="s04-page-title-row">
+                <h1 class="s04-page-title">フォローしている物件</h1>
+                <span class="s04-page-count-badge" id="s04-total-count-badge">0件</span>
+              </div>
+              <p class="s04-page-sub">気になる空き店舗の要望や、開店の動きをまとめて確認できます。</p>
+            </div>
+          </div>
+
+          <div id="s04-role-notice" class="role-switch-notice" hidden>
+            <span data-role-notice-text></span>
+            <button type="button" id="s04-role-switch-btn" class="btn-primary btn-sm">地域住民に切り替える</button>
+          </div>
+
+          <div class="s04-controls-bar">
+            <div class="s04-seg-tabs" role="group" aria-label="物件ステータスで絞り込み">
+              <button type="button" class="s04-seg-tab${s04ActiveFilter === 'all' ? ' is-active' : ''}" data-s04-filter="all" aria-pressed="${s04ActiveFilter === 'all'}">
+                すべて <span class="s04-seg-count" id="s04-count-all">0</span>
+              </button>
+              <button type="button" class="s04-seg-tab${s04ActiveFilter === 'recruiting' ? ' is-active' : ''}" data-s04-filter="recruiting" aria-pressed="${s04ActiveFilter === 'recruiting'}">
+                要望受付中 <span class="s04-seg-count" id="s04-count-recruiting">0</span>
+              </button>
+              <button type="button" class="s04-seg-tab${s04ActiveFilter === 'progress' ? ' is-active' : ''}" data-s04-filter="progress" aria-pressed="${s04ActiveFilter === 'progress'}">
+                開店準備・開店済 <span class="s04-seg-count" id="s04-count-progress">0</span>
+              </button>
+            </div>
+
+            <label class="s04-sort-wrap" for="s04-sort-select">
+              <span>並び替え</span>
+              <select class="s04-sort-select" id="s04-sort-select">
+                <option value="updated"${s04ActiveSort === 'updated' ? ' selected' : ''}>更新が新しい順</option>
+                <option value="votes"${s04ActiveSort === 'votes' ? ' selected' : ''}>総投票が多い順</option>
+                <option value="followed"${s04ActiveSort === 'followed' ? ' selected' : ''}>フォローした順</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="s04-property-grid" id="s04-property-grid" aria-live="polite"></div>
+
+          <aside class="s04-explore-strip" id="s04-explore-strip" hidden>
+            <div class="s04-explore-text">
+              <strong>宇都宮の空き店舗をもっと探す</strong>
+              <span>気になる物件をフォローすると、要望の集まりや開店決定のお知らせをまとめて確認できます。</span>
+            </div>
+            <a class="s04-btn-explore" href="${escapeHtml(homeHref)}">空き店舗を探す</a>
+          </aside>
+        </div>
+
+        <dialog class="s04-detail-dialog" id="s04-detail-dialog" closedby="any" aria-labelledby="s04-detail-title">
+          <div class="s04-detail-modal">
+            <div class="s04-detail-modal-media">
+              <img id="s04-detail-img" alt="" hidden>
+              <div class="s04-media-placeholder" id="s04-detail-img-placeholder" aria-hidden="true">
+                ${S04_PLACEHOLDER_SVG}
+                <span>写真未登録</span>
+              </div>
+              <button type="button" class="s04-modal-close-btn" id="s04-btn-close-detail" aria-label="閉じる" autofocus>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+            <div class="s04-detail-modal-body">
+              <div class="s04-detail-modal-head">
+                <h1 class="s04-detail-modal-title" id="s04-detail-title"></h1>
+                <p class="s04-detail-modal-address" id="s04-detail-address"></p>
+                <p class="s04-detail-my-vote" id="s04-detail-my-vote" hidden></p>
+              </div>
+              <div class="s04-detail-specs" id="s04-detail-specs"></div>
+              <div class="s04-detail-score-aux">
+                <span class="s04-detail-score-label">参考指標：需要スコア <strong id="s04-detail-score-val">—</strong></span>
+                <button type="button" class="s04-info-btn" id="s04-score-help-btn" interestfor="s04-score-help-tip" popovertarget="s04-score-help-tip" popovertargetaction="show" aria-expanded="false" aria-label="需要スコアの算出方法">?</button>
+                <div id="s04-score-help-tip" class="s04-score-toggletip" popover="hint" role="tooltip">
+                  近隣住民の順位投票（第1〜第3希望）と物件からの距離をもとに算出した、要望の強さの目安です。
                 </div>
               </div>
-            `).join("")}
+              <div class="s04-ranking-list">
+                <p class="s04-ranking-title">住民から集まっている要望（上位）</p>
+                <div id="s04-detail-ranking"></div>
+              </div>
+              <a class="s04-detail-progress-link" id="s04-detail-progress-link" href="${escapeHtml(resolveScreenHref('#s05'))}" hidden>開店のようすを見る</a>
+              <div class="s04-detail-modal-actions">
+                <button type="button" class="s04-btn-unfollow-modal" id="s04-btn-modal-unfollow">フォローを解除</button>
+                <a class="s04-btn-modal-primary" id="s04-btn-modal-detail" href="${escapeHtml(homeHref)}">物件詳細ページへ</a>
+              </div>
+            </div>
           </div>
-        `}
+        </dialog>
+
+        <div class="s04-snackbar" id="s04-snackbar" popover="manual" role="region" aria-label="フォロー操作の通知">
+          <span class="s04-snackbar-text" id="s04-snackbar-text">フォローを解除しました</span>
+          <button type="button" class="s04-snackbar-undo" id="s04-btn-undo">元に戻す</button>
+          <button type="button" class="s04-snackbar-close" id="s04-btn-snackbar-close" aria-label="通知を閉じる">×</button>
+        </div>
+        <div class="visually-hidden" id="s04-live-announcer" aria-live="polite" aria-atomic="true"></div>
       </section>
     `;
+  }
+
+  function initS04() {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s04-section');
+    if (!section) return;
+
+    if (section.dataset.s04Bound !== 'true') {
+      section.dataset.s04Bound = 'true';
+
+      const grid = document.getElementById('s04-property-grid');
+      if (grid) {
+        grid.addEventListener('click', (e) => {
+          const unfollowBtn = e.target.closest('[data-s04-unfollow-id]');
+          if (unfollowBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            s04RemoveFollow(unfollowBtn.getAttribute('data-s04-unfollow-id'), unfollowBtn);
+            return;
+          }
+          const showAllBtn = e.target.closest('[data-s04-show-all]');
+          if (showAllBtn) {
+            s04ActiveFilter = 'all';
+            syncS04();
+            return;
+          }
+          const openBtn = e.target.closest('[data-s04-open-id]');
+          if (openBtn) {
+            s04OpenDetailModal(openBtn.getAttribute('data-s04-open-id'));
+          }
+        });
+        grid.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            const btn = e.target.closest('.s04-follow-icon-btn');
+            if (btn) btn.classList.add('is-tip-dismissed');
+          }
+        });
+        grid.addEventListener('pointerleave', (e) => {
+          const wrap = e.target.closest?.('.s04-follow-action-wrap');
+          const btn = wrap?.querySelector('.s04-follow-icon-btn');
+          if (btn) btn.classList.remove('is-tip-dismissed');
+        }, true);
+        grid.addEventListener('focusout', (e) => {
+          const btn = e.target.closest('.s04-follow-icon-btn');
+          if (btn) btn.classList.remove('is-tip-dismissed');
+        });
+      }
+
+      if (!s04HintFallbackBound && typeof document !== 'undefined') {
+        s04HintFallbackBound = true;
+        const probe = document.createElement('div');
+        if ('popover' in probe) {
+          probe.popover = 'hint';
+          if (probe.popover !== 'hint') {
+            document.addEventListener('beforetoggle', ({ target, newState }) => {
+              const isS04Toggletip = target?.id === 's04-score-help-tip' && target.getAttribute('popover') === 'hint';
+              if (newState === 'open' && isS04Toggletip) {
+                target.popover = 'auto';
+              }
+            }, true);
+          }
+        }
+        document.addEventListener('toggle', (ev) => {
+          if (ev.target?.id !== 's04-score-help-tip') return;
+          const helpBtn = document.getElementById('s04-score-help-btn');
+          if (helpBtn) {
+            helpBtn.setAttribute('aria-expanded', String(ev.newState === 'open'));
+          }
+        }, true);
+      }
+
+      section.querySelectorAll('[data-s04-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          s04ActiveFilter = btn.getAttribute('data-s04-filter') || 'all';
+          syncS04();
+        });
+      });
+
+      const sortSelect = document.getElementById('s04-sort-select');
+      if (sortSelect) {
+        sortSelect.addEventListener('change', () => {
+          s04ActiveSort = sortSelect.value || 'updated';
+          syncS04();
+        });
+      }
+
+      const dialog = document.getElementById('s04-detail-dialog');
+      if (dialog) {
+        s04BindDialogLightDismiss(dialog);
+        dialog.addEventListener('close', () => {
+          dialog.returnValue = '';
+          s04SelectedPropId = null;
+        });
+      }
+
+      const closeDetailBtn = document.getElementById('s04-btn-close-detail');
+      if (closeDetailBtn && dialog) {
+        closeDetailBtn.addEventListener('click', () => {
+          dialog.close('close');
+        });
+      }
+
+      const modalUnfollowBtn = document.getElementById('s04-btn-modal-unfollow');
+      if (modalUnfollowBtn) {
+        modalUnfollowBtn.addEventListener('click', () => {
+          if (s04SelectedPropId) {
+            s04RemoveFollow(s04SelectedPropId, modalUnfollowBtn);
+          }
+        });
+      }
+
+      const snackbar = document.getElementById('s04-snackbar');
+      if (snackbar) {
+        snackbar.addEventListener('mouseenter', () => {
+          s04SnackbarPaused = true;
+          s04ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('mouseleave', () => {
+          s04SnackbarPaused = false;
+          if (!snackbar.contains(document.activeElement)) {
+            s04ScheduleSnackbarHide();
+          }
+        });
+        snackbar.addEventListener('focusin', () => {
+          s04SnackbarPaused = true;
+          s04ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('focusout', (ev) => {
+          if (!snackbar.contains(ev.relatedTarget)) {
+            s04SnackbarPaused = false;
+            s04ScheduleSnackbarHide();
+          }
+        });
+      }
+
+      const undoBtn = document.getElementById('s04-btn-undo');
+      if (undoBtn) {
+        undoBtn.addEventListener('click', () => {
+          if (!s04LastRemoved) return;
+          const restored = s04LastRemoved;
+          s04LastRemoved = null;
+          s04HideSnackbar(true);
+          store.restoreFollowProperty(restored.propId, restored.index, restored.meta);
+          s04Announce(`「${restored.title}」のフォローを元に戻しました。`);
+        });
+      }
+
+      const snackbarCloseBtn = document.getElementById('s04-btn-snackbar-close');
+      if (snackbarCloseBtn) {
+        snackbarCloseBtn.addEventListener('click', () => {
+          s04HideSnackbar(true);
+        });
+      }
+    }
+
+    syncS04();
+  }
+
+  function destroyS04() {
+    s04HideSnackbar(false);
+    s04SelectedPropId = null;
+    s04LastTriggerEl = null;
+    const dialog = typeof document !== 'undefined' ? document.getElementById('s04-detail-dialog') : null;
+    if (dialog && dialog.open) {
+      try { dialog.close('navigate'); } catch (_) {}
+    }
   }
 
   // =========================================================================
@@ -9937,7 +10831,7 @@ window.MachirikuScreens = (function() {
 
   return {
     renderEmptyState, resetSearch, handlePropertyImageError,
-    renderS01, hydrateS02, renderS02, renderS03, renderS04, renderS05, renderS06, renderS07,
+    renderS01, hydrateS02, renderS02, renderS03, renderS04, initS04, syncS04, destroyS04, renderS05, renderS06, renderS07,
     renderS08, renderS09, renderS10, renderS11, renderS12, renderS13, renderS14,
     renderS15, renderS16, renderS17, renderS18, renderS19, renderS20, renderS21,
     renderS22, renderS23, renderS24, renderS25, renderS26, renderS27, renderS28,

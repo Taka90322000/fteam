@@ -36,6 +36,12 @@ window.MachirikuStore = (function() {
       userReceivedCoupons: {
         [demoResidentId]: [...(usersMap.resident?.receivedCoupons || [])]
       },
+      userFollowedProps: {
+        [demoResidentId]: [...(usersMap.resident?.followedProps || [])]
+      },
+      userFollowedMeta: {
+        [demoResidentId]: {}
+      },
       properties: JSON.parse(JSON.stringify(data.PROPERTIES)),
       applications: JSON.parse(JSON.stringify(data.INITIAL_APPLICATIONS)),
       surveys: JSON.parse(JSON.stringify(data.INITIAL_SURVEYS)),
@@ -173,16 +179,29 @@ window.MachirikuStore = (function() {
       const userReceivedCoupons = (saved.userReceivedCoupons && typeof saved.userReceivedCoupons === "object" && !Array.isArray(saved.userReceivedCoupons))
         ? { ...saved.userReceivedCoupons }
         : { [demoResidentId]: Array.isArray(saved.users.resident?.receivedCoupons) ? [...saved.users.resident.receivedCoupons] : [] };
+      const userFollowedProps = (saved.userFollowedProps && typeof saved.userFollowedProps === "object" && !Array.isArray(saved.userFollowedProps))
+        ? { ...saved.userFollowedProps }
+        : { [demoResidentId]: Array.isArray(saved.users.resident?.followedProps) ? [...saved.users.resident.followedProps] : [] };
+      const userFollowedMeta = (saved.userFollowedMeta && typeof saved.userFollowedMeta === "object" && !Array.isArray(saved.userFollowedMeta))
+        ? { ...saved.userFollowedMeta }
+        : { [demoResidentId]: {} };
       if (!Array.isArray(userAnsweredSurveys[demoResidentId])) {
         userAnsweredSurveys[demoResidentId] = Array.isArray(saved.users.resident?.answeredSurveys) ? [...saved.users.resident.answeredSurveys] : [];
       }
       if (!Array.isArray(userReceivedCoupons[demoResidentId])) {
         userReceivedCoupons[demoResidentId] = Array.isArray(saved.users.resident?.receivedCoupons) ? [...saved.users.resident.receivedCoupons] : [];
       }
+      if (!Array.isArray(userFollowedProps[demoResidentId])) {
+        userFollowedProps[demoResidentId] = Array.isArray(saved.users.resident?.followedProps) ? [...saved.users.resident.followedProps] : [];
+      }
+      if (!userFollowedMeta[demoResidentId] || typeof userFollowedMeta[demoResidentId] !== "object" || Array.isArray(userFollowedMeta[demoResidentId])) {
+        userFollowedMeta[demoResidentId] = {};
+      }
       for (const role of Object.keys(saved.users)) {
         if (role === "resident") {
           saved.users.resident.answeredSurveys = [...userAnsweredSurveys[demoResidentId]];
           saved.users.resident.receivedCoupons = [...userReceivedCoupons[demoResidentId]];
+          saved.users.resident.followedProps = [...userFollowedProps[demoResidentId]];
         } else {
           delete saved.users[role].answeredSurveys;
           delete saved.users[role].receivedCoupons;
@@ -193,6 +212,8 @@ window.MachirikuStore = (function() {
         ...saved,
         userAnsweredSurveys,
         userReceivedCoupons,
+        userFollowedProps,
+        userFollowedMeta,
         currentRole,
         currentUser: saved.users[currentRole],
         filters: loadedFilters
@@ -222,6 +243,7 @@ window.MachirikuStore = (function() {
         if (role === "resident") {
           copy.answeredSurveys = [...(state.userAnsweredSurveys?.[demoResidentId] || [])];
           copy.receivedCoupons = [...(state.userReceivedCoupons?.[demoResidentId] || [])];
+          copy.followedProps = [...(state.userFollowedProps?.[demoResidentId] || [])];
         } else {
           delete copy.answeredSurveys;
           delete copy.receivedCoupons;
@@ -363,15 +385,91 @@ window.MachirikuStore = (function() {
   }
 
   // お気に入り/フォロー切り替え
+  function ensureFollowMaps() {
+    if (!state.userFollowedProps || typeof state.userFollowedProps !== "object" || Array.isArray(state.userFollowedProps)) {
+      state.userFollowedProps = {};
+    }
+    if (!state.userFollowedMeta || typeof state.userFollowedMeta !== "object" || Array.isArray(state.userFollowedMeta)) {
+      state.userFollowedMeta = {};
+    }
+  }
+
   function toggleFollowProperty(propId) {
-    if (!state.currentUser.followedProps) state.currentUser.followedProps = [];
+    if (!propId) return { success: false, followed: false };
+    ensureFollowMaps();
+    if (!Array.isArray(state.currentUser.followedProps)) state.currentUser.followedProps = [];
     const idx = state.currentUser.followedProps.indexOf(propId);
+    const isResident = state.currentUser?.role === "resident";
+    const accountId = getActiveUserAccountId();
+    if (isResident) {
+      if (!Array.isArray(state.userFollowedProps[accountId])) {
+        state.userFollowedProps[accountId] = [...state.currentUser.followedProps];
+      }
+      if (!state.userFollowedMeta[accountId] || typeof state.userFollowedMeta[accountId] !== "object" || Array.isArray(state.userFollowedMeta[accountId])) {
+        state.userFollowedMeta[accountId] = {};
+      }
+    }
+    let isNowFollowed;
     if (idx !== -1) {
       state.currentUser.followedProps.splice(idx, 1);
+      isNowFollowed = false;
+      if (isResident) {
+        state.userFollowedProps[accountId] = state.userFollowedProps[accountId].filter(id => id !== propId);
+        delete state.userFollowedMeta[accountId][propId];
+      }
     } else {
       state.currentUser.followedProps.push(propId);
+      isNowFollowed = true;
+      if (isResident) {
+        if (!state.userFollowedProps[accountId].includes(propId)) {
+          state.userFollowedProps[accountId].push(propId);
+        }
+        state.userFollowedMeta[accountId][propId] = { followedAt: new Date().toISOString() };
+      }
     }
-    notify('follow', { propId });
+    notify('follow', { propId, followed: isNowFollowed });
+    return { success: true, propId, followed: isNowFollowed };
+  }
+
+  function restoreFollowProperty(propId, index = -1, meta = null) {
+    if (!propId) return { success: false };
+    ensureFollowMaps();
+    if (!Array.isArray(state.currentUser.followedProps)) state.currentUser.followedProps = [];
+    const isResident = state.currentUser?.role === "resident";
+    const accountId = getActiveUserAccountId();
+    const followedAt = (meta && typeof meta.followedAt === "string" && meta.followedAt) ? meta.followedAt : new Date().toISOString();
+
+    if (!state.currentUser.followedProps.includes(propId)) {
+      const insertAt = (typeof index === "number" && Number.isFinite(index) && index >= 0)
+        ? Math.min(index, state.currentUser.followedProps.length)
+        : state.currentUser.followedProps.length;
+      state.currentUser.followedProps.splice(insertAt, 0, propId);
+    }
+
+    if (isResident) {
+      if (!Array.isArray(state.userFollowedProps[accountId])) {
+        state.userFollowedProps[accountId] = [];
+      }
+      if (!state.userFollowedProps[accountId].includes(propId)) {
+        const insertAt = (typeof index === "number" && Number.isFinite(index) && index >= 0)
+          ? Math.min(index, state.userFollowedProps[accountId].length)
+          : state.userFollowedProps[accountId].length;
+        state.userFollowedProps[accountId].splice(insertAt, 0, propId);
+      }
+      if (!state.userFollowedMeta[accountId] || typeof state.userFollowedMeta[accountId] !== "object" || Array.isArray(state.userFollowedMeta[accountId])) {
+        state.userFollowedMeta[accountId] = {};
+      }
+      state.userFollowedMeta[accountId][propId] = { followedAt };
+    }
+    notify('follow', { propId, followed: true, restored: true });
+    return { success: true, propId };
+  }
+
+  function getFollowedMeta(propId) {
+    if (!propId) return null;
+    const accountId = getActiveUserAccountId();
+    const entry = state.userFollowedMeta?.[accountId]?.[propId];
+    return entry && typeof entry === "object" ? { ...entry } : null;
   }
 
   // 2地点間の概算距離 (km)
@@ -1751,10 +1849,15 @@ window.MachirikuStore = (function() {
     if (!state.userReceivedCoupons || typeof state.userReceivedCoupons !== "object") {
       state.userReceivedCoupons = {};
     }
+    ensureFollowMaps();
     if (state.currentUser && state.currentUser.role === "resident") {
       const accountId = getActiveUserAccountId();
       state.currentUser.answeredSurveys = [...(state.userAnsweredSurveys[accountId] || [])];
       state.currentUser.receivedCoupons = [...(state.userReceivedCoupons[accountId] || [])];
+      if (!Array.isArray(state.userFollowedProps[accountId])) {
+        state.userFollowedProps[accountId] = [];
+      }
+      state.currentUser.followedProps = [...state.userFollowedProps[accountId]];
     }
   }
 
@@ -2379,6 +2482,17 @@ window.MachirikuStore = (function() {
           u.followedProps = u.followedProps.filter(id => id !== propId);
         }
       });
+      ensureFollowMaps();
+      Object.keys(state.userFollowedProps).forEach(accountId => {
+        if (Array.isArray(state.userFollowedProps[accountId])) {
+          state.userFollowedProps[accountId] = state.userFollowedProps[accountId].filter(id => id !== propId);
+        }
+      });
+      Object.keys(state.userFollowedMeta).forEach(accountId => {
+        if (state.userFollowedMeta[accountId] && typeof state.userFollowedMeta[accountId] === "object") {
+          delete state.userFollowedMeta[accountId][propId];
+        }
+      });
       notify();
       return true;
     }
@@ -2472,6 +2586,8 @@ window.MachirikuStore = (function() {
     getFilteredProperties,
     setFilters,
     toggleFollowProperty,
+    restoreFollowProperty,
+    getFollowedMeta,
     submitVote,
     withdrawVote,
     submitApplication,

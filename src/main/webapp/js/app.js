@@ -42,6 +42,16 @@ window.MachirikuApp = (function() {
         });
         return;
       }
+      if (change.type === 'follow' && currentScreenId === 's04') {
+        if (window.MachirikuFollowPages && typeof window.MachirikuFollowPages.supports === 'function' && window.MachirikuFollowPages.supports(getFixedScreen())) {
+          window.MachirikuFollowPages.sync();
+          return;
+        }
+        if (typeof screens.syncS04 === 'function') {
+          screens.syncS04();
+          return;
+        }
+      }
       if (change.type === 'coupon_create' && currentScreenId === 's29') {
         return;
       }
@@ -182,6 +192,7 @@ window.MachirikuApp = (function() {
     s02: '/property/detail.jsp',
     r01: '/property/vote.jsp',
     s03: '/property/vote.jsp',
+    s04: '/jp/machiriku/servlet/follow/FollowList.action',
     s05: '/matching/progress.jsp',
     b01: '/property/apply.jsp',
     s08: '/property/apply.jsp',
@@ -421,6 +432,9 @@ window.MachirikuApp = (function() {
     if (renderedScreenId === 's31' && currentScreenId !== 's31' && typeof screens.destroyS31 === 'function') {
       screens.destroyS31();
     }
+    if (renderedScreenId === 's04' && currentScreenId !== 's04' && typeof screens.destroyS04 === 'function') {
+      screens.destroyS04();
+    }
     const fixedScreen = getFixedScreen();
     const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.slice(1) : '';
     if (renderedScreenId !== null && rawHash === 'main-app-container') {
@@ -594,6 +608,9 @@ window.MachirikuApp = (function() {
     if (renderedScreenId === 's31' && currentScreenId !== 's31' && typeof screens.destroyS31 === 'function') {
       screens.destroyS31();
     }
+    if (renderedScreenId === 's04' && currentScreenId !== 's04' && typeof screens.destroyS04 === 'function') {
+      screens.destroyS04();
+    }
     const fixedScreen = getFixedScreen();
     if (fixedScreen && isUserAuthenticated()) {
       const fixedAuthCheck = checkRouteAuthorization(fixedScreen);
@@ -643,6 +660,14 @@ window.MachirikuApp = (function() {
 
     if (fixedScreen && window.MachirikuCouponPages && typeof window.MachirikuCouponPages.supports === 'function' && window.MachirikuCouponPages.supports(fixedScreen)) {
       window.MachirikuCouponPages.hydrate(fixedScreen, currentParams);
+      renderedScreenId = fixedScreen;
+      updateSubnavActive();
+      updateDocumentTitle();
+      return;
+    }
+
+    if (fixedScreen && window.MachirikuFollowPages && typeof window.MachirikuFollowPages.supports === 'function' && window.MachirikuFollowPages.supports(fixedScreen)) {
+      window.MachirikuFollowPages.hydrate(fixedScreen, currentParams);
       renderedScreenId = fixedScreen;
       updateSubnavActive();
       updateDocumentTitle();
@@ -713,6 +738,10 @@ window.MachirikuApp = (function() {
       if (typeof screens.initGallerySlider === 'function') {
         screens.initGallerySlider();
       }
+    } else if (currentScreenId === "s04") {
+      if (typeof screens.initS04 === 'function') {
+        screens.initS04();
+      }
     } else if (currentScreenId === "s18") {
       if (typeof screens.initS18MapPicker === 'function') {
         screens.initS18MapPicker();
@@ -745,6 +774,7 @@ window.MachirikuApp = (function() {
   }
 
   const FIXED_PAGE_TITLES = {
+    s04: 'フォローしている物件 | マチリク',
     s05: '開店のようす・出店進捗 | マチリク',
     r01: '投票 | マチリク',
     b01: '出店応募 | マチリク',

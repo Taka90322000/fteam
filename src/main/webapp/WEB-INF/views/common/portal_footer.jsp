@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261226_coupon_mvc_v4";
+    assetVersion = "20261226_follow_mvc_v1";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -143,6 +143,7 @@
   <script defer src="${pageContext.request.contextPath}/js/matching-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/survey-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/coupon-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
+  <script defer src="${pageContext.request.contextPath}/js/follow-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/app.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script>
     window.__MACHIRIKU_CONTEXT_PATH__ = "${pageContext.request.contextPath}";
@@ -226,6 +227,7 @@
         '#s02': '/property/detail.jsp',
         '#s03': '/property/vote.jsp',
         '#r01': '/property/vote.jsp',
+        '#s04': '/jp/machiriku/servlet/follow/FollowList.action',
         '#s05': '/matching/progress.jsp',
         '#s08': '/property/apply.jsp',
         '#b01': '/property/apply.jsp',

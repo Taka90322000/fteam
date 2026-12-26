@@ -3,7 +3,7 @@
   <jsp:param name="title" value="クーポン管理 | マチリク" />
   <jsp:param name="description" value="発行済みクーポンの配布状況・利用状況の確認、住民側プレビュー、配布の停止・再開を管理します。" />
   <jsp:param name="pageScreenId" value="s28" />
-  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
+  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
 </jsp:include>
 
     <section id="s28-section" class="screen-view s28-view" data-screen="S28">
@@ -196,5 +196,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s28" />
-  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
+  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
 </jsp:include>

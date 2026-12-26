@@ -36,7 +36,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261226_coupon_mvc_v4";
+    assetVersion = "20261226_follow_mvc_v1";
   }
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 %>
@@ -125,7 +125,7 @@
   <nav class="header-subnav" aria-label="メインメニュー">
     <div class="subnav-links">
       <a href="${pageContext.request.contextPath}/index.jsp#s01" class="subnav-link<%= pageScreenId.isEmpty() ? " is-active" : "" %>"<%= pageScreenId.isEmpty() ? " aria-current=\"page\"" : "" %>>物件を探す</a>
-      <a href="${pageContext.request.contextPath}/index.jsp#s04" class="subnav-link">フォロー</a>
+      <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/follow/FollowList.action" class="subnav-link<%= "s04".equalsIgnoreCase(pageScreenId) ? " is-active" : "" %>"<%= "s04".equalsIgnoreCase(pageScreenId) ? " aria-current=\"page\"" : "" %>>フォロー</a>
       <a href="${pageContext.request.contextPath}/matching/progress.jsp" class="subnav-link<%= "s05".equalsIgnoreCase(pageScreenId) ? " is-active" : "" %>"<%= "s05".equalsIgnoreCase(pageScreenId) ? " aria-current=\"page\"" : "" %>>開店のようす</a>
       <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponList.action" class="subnav-link<%= ("s30".equalsIgnoreCase(pageScreenId) || "r04".equalsIgnoreCase(pageScreenId) || "s31".equalsIgnoreCase(pageScreenId) || "r05".equalsIgnoreCase(pageScreenId)) ? " is-active" : "" %>"<%= ("s30".equalsIgnoreCase(pageScreenId) || "r04".equalsIgnoreCase(pageScreenId) || "s31".equalsIgnoreCase(pageScreenId) || "r05".equalsIgnoreCase(pageScreenId)) ? " aria-current=\"page\"" : "" %>>クーポン</a>
     </div>
