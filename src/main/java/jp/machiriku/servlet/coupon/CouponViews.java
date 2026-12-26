@@ -9,6 +9,8 @@ import jp.machiriku.servlet.MemberSession;
 public final class CouponViews {
     public static final String MANAGE = "/WEB-INF/views/coupons/manage.jsp";
     public static final String ADD = "/WEB-INF/views/coupons/add.jsp";
+    public static final String LIST = "/WEB-INF/views/coupons/list.jsp";
+    public static final String USE = "/WEB-INF/views/coupons/use.jsp";
 
     private CouponViews() { }
 

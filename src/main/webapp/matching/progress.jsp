@@ -3,7 +3,7 @@
   <jsp:param name="title" value="開店のようす・出店進捗 | マチリク" />
   <jsp:param name="description" value="出店が決まった空き店舗の開店準備・工事進捗・オープン予定日を地域住民向けに公開します。" />
   <jsp:param name="pageScreenId" value="s05" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>
 
     <section id="s05-section" class="screen-view s05-view" data-screen="S05">
@@ -98,7 +98,7 @@
               <dl id="s05-side-specs" class="s05-side-specs"></dl>
 
               <div class="s05-side-actions">
-                <a id="s05-coupon-link" class="secondary-action" href="${pageContext.request.contextPath}/index.jsp#s30" hidden>受け取ったクーポンを見る</a>
+                <a id="s05-coupon-link" class="secondary-action" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponList.action" hidden>受け取ったクーポンを見る</a>
                 <a id="s05-detail-link" class="secondary-action" href="${pageContext.request.contextPath}/property/detail.jsp">物件の詳細を見る</a>
                 <a id="s05-plan-edit-link" class="secondary-action" href="${pageContext.request.contextPath}/matching/opening-plan.jsp" hidden>出店計画・進捗を更新する（事業主）</a>
               </div>
@@ -110,5 +110,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s05" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>

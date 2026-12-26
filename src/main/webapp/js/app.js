@@ -48,6 +48,9 @@ window.MachirikuApp = (function() {
       if (change.type === 'coupon_status' && currentScreenId === 's28') {
         return;
       }
+      if (change.type === 'coupon_redeem' && ['s30', 'r04', 's31', 'r05'].includes(currentScreenId)) {
+        return;
+      }
       renderCurrentScreen(change.type !== 'role' && change.type !== 'reset');
       if (change.resetForm) {
         const keyword = document.getElementById('search-keyword');
@@ -210,7 +213,11 @@ window.MachirikuApp = (function() {
     s27: '/jp/machiriku/servlet/survey/SurveyResult.action',
     b07: '/jp/machiriku/servlet/survey/SurveyResult.action',
     s28: '/jp/machiriku/servlet/coupon/CouponManage.action',
-    s29: '/jp/machiriku/servlet/coupon/CouponAdd.action'
+    s29: '/jp/machiriku/servlet/coupon/CouponAdd.action',
+    s30: '/jp/machiriku/servlet/coupon/CouponList.action',
+    r04: '/jp/machiriku/servlet/coupon/CouponList.action',
+    s31: '/jp/machiriku/servlet/coupon/CouponUse.action',
+    r05: '/jp/machiriku/servlet/coupon/CouponUse.action'
   };
 
   function resolveJspRoutePath(screenId, params = {}) {
@@ -411,6 +418,9 @@ window.MachirikuApp = (function() {
       screenScrollPositions['s01'] = window.scrollY || window.pageYOffset || 0;
     }
 
+    if (renderedScreenId === 's31' && currentScreenId !== 's31' && typeof screens.destroyS31 === 'function') {
+      screens.destroyS31();
+    }
     const fixedScreen = getFixedScreen();
     const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.slice(1) : '';
     if (renderedScreenId !== null && rawHash === 'main-app-container') {
@@ -581,6 +591,9 @@ window.MachirikuApp = (function() {
     if (!mainEl) return;
 
     // 画面認可 / ルーターガードの検証
+    if (renderedScreenId === 's31' && currentScreenId !== 's31' && typeof screens.destroyS31 === 'function') {
+      screens.destroyS31();
+    }
     const fixedScreen = getFixedScreen();
     if (fixedScreen && isUserAuthenticated()) {
       const fixedAuthCheck = checkRouteAuthorization(fixedScreen);
@@ -717,6 +730,14 @@ window.MachirikuApp = (function() {
       if (typeof screens.initS29 === 'function') {
         screens.initS29();
       }
+    } else if (currentScreenId === "s30") {
+      if (typeof screens.initS30 === 'function') {
+        screens.initS30();
+      }
+    } else if (currentScreenId === "s31") {
+      if (typeof screens.initS31 === 'function') {
+        screens.initS31(currentParams);
+      }
     }
 
     updateSubnavActive();
@@ -753,7 +774,11 @@ window.MachirikuApp = (function() {
     s27: '来店アンケート集計 | マチリク',
     b07: '来店アンケート集計 | マチリク',
     s28: 'クーポン管理 | マチリク',
-    s29: 'クーポンをつくる | マチリク'
+    s29: 'クーポンをつくる | マチリク',
+    s30: '受け取ったクーポン | マチリク',
+    r04: '受け取ったクーポン | マチリク',
+    s31: 'クーポンを使う | マチリク',
+    r05: 'クーポンを使う | マチリク'
   };
 
   function updateDocumentTitle() {
@@ -1017,7 +1042,9 @@ window.MachirikuApp = (function() {
       s27: 's22',
       b07: 's22',
       s29: 's28',
-      s31: 's30'
+      s31: 's30',
+      r04: 's30',
+      r05: 's30'
     };
     return aliases[activeScreen] === tabHashScreenId;
   }

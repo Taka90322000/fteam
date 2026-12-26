@@ -24,8 +24,8 @@ window.MachirikuScreens = (function() {
     S25: ["店内に掲示するQRコード", "印刷して、テーブルやレジ横に置いてください。"],
     S26: ["来店アンケート", "今日のご感想をお聞かせください。"],
     S27: ["アンケートの結果", ""], S28: ["クーポンの管理", ""], S29: ["クーポンをつくる", ""],
-    S30: ["受け取ったクーポン", "お会計のときに、店員に提示してください。"],
-    S31: ["クーポンを使う", "利用を確定する前に、店員に確認してもらってください。"],
+    S30: ["受け取ったクーポン", "お会計のときに、スタッフに提示してください。"],
+    S31: ["クーポンを使う", "利用を確定する前に、スタッフに確認してもらってください。"],
     S32: ["事業主のプロフィール", "経験や資格、これまでのお店を紹介します。"],
     S33: ["物件の広告掲載", "検索結果にPR枠で掲載します。"]
   };
@@ -114,7 +114,11 @@ window.MachirikuScreens = (function() {
     '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
     '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action',
     '#s28': '/jp/machiriku/servlet/coupon/CouponManage.action',
-    '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action'
+    '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action',
+    '#s30': '/jp/machiriku/servlet/coupon/CouponList.action',
+    '#r04': '/jp/machiriku/servlet/coupon/CouponList.action',
+    '#s31': '/jp/machiriku/servlet/coupon/CouponUse.action',
+    '#r05': '/jp/machiriku/servlet/coupon/CouponUse.action'
   };
 
   function resolveScreenHref(rawHash) {
@@ -1922,7 +1926,7 @@ window.MachirikuScreens = (function() {
               <h2 class="detail-card-title">開店のお知らせ</h2>
               <p class="sample-note">この物件の動きを、お知らせで確認できます。</p>
               <button type="button" class="btn-primary" data-follow-id="${preparingProp.id}" aria-pressed="${Boolean(followed)}" onclick="MachirikuScreens.handleToggleFollow('${preparingProp.id}')">${followed ? 'フォロー中・解除する' : 'この物件をフォローする'}</button>
-              ${coupons.length ? '<a class="secondary-action" href="#s30">受け取ったクーポンを見る</a>' : ''}
+              ${coupons.length ? `<a class="secondary-action" href="${escapeHtml(resolveScreenHref('#s30'))}">受け取ったクーポンを見る</a>` : ''}
               <a class="secondary-action" href="#s02?id=${preparingProp.id}">物件の詳細を見る</a>
             </div>
           </div>
@@ -5126,7 +5130,7 @@ window.MachirikuScreens = (function() {
               <p style="font-size:0.875rem; color:var(--primary-700); margin-bottom:1rem;">
                 ${survey.rewardCouponId && state.coupons.some(c => c.id === survey.rewardCouponId) ? 'お礼のクーポンを、受け取ったクーポンから確認できます。' : 'ご感想はお店の運営に役立てます。'}
               </p>
-              ${state.coupons.some(c => c.id === survey.rewardCouponId) ? '<a class="btn-primary" href="#s30">クーポンを確認する</a>' : '<a class="btn-primary" href="#s01">物件一覧へ</a>'}
+              ${state.coupons.some(c => c.id === survey.rewardCouponId) ? `<a class="btn-primary" href="${escapeHtml(resolveScreenHref('#s30'))}">クーポンを確認する</a>` : '<a class="btn-primary" href="#s01">物件一覧へ</a>'}
             </div>
           ` : `
             <form onsubmit="event.preventDefault(); MachirikuScreens.handleSurveyResponseSubmit('${survey.id}', this);">
@@ -7412,126 +7416,979 @@ window.MachirikuScreens = (function() {
   }
 
   // =========================================================================
-  // S30: 受け取ったクーポン一覧 (まちのコイン × STORES 仕様)
+  // S30: 受け取ったクーポン (チケットカード + タブ切替 + 店頭消込モーダル)
   // =========================================================================
-  function renderS30() {
-    const state = store.getState();
-    const myCoupons = state.coupons.filter(c => state.currentUser.receivedCoupons?.includes(c.id)) || [];
+  let s30ActiveTab = 'USABLE';
+  let s30StorageBound = false;
+  let s30RefreshHandler = null;
+  let s30TearSession = null;
+  let s31TearSession = null;
+  let s31StorageBound = false;
+  let s31RefreshHandler = null;
 
+  const TEAR_SOUND_ON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  const TEAR_SOUND_OFF_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+  const TEAR_CAUTION_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>';
+  const TEAR_CHECK_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>';
+
+  function renderTearSoundButtonMarkup(prefix) {
+    return `<button type="button" class="mt-tear-sound-icon-btn is-muted" id="${prefix}-sound-btn" aria-pressed="false" aria-label="効果音をオンにする" title="効果音をオンにする">${TEAR_SOUND_OFF_SVG}</button>`;
+  }
+
+  function renderTearConfirmDialogMarkup(prefix) {
+    return `
+      <dialog class="mt-tear-confirm-dialog" id="${prefix}-confirm-dialog" closedby="any" aria-labelledby="${prefix}-confirm-title">
+        <div class="mt-tear-confirm-panel">
+          <h2 class="mt-tear-confirm-title" id="${prefix}-confirm-title">スワイプせずに利用を確定しますか？</h2>
+          <p class="mt-tear-confirm-body">お会計時にスタッフの前で操作してください。<br>一度確定すると元に戻せません。</p>
+          <form method="dialog" class="mt-tear-confirm-actions">
+            <button type="submit" value="cancel" class="mt-tear-confirm-cancel" autofocus>キャンセル</button>
+            <button type="submit" value="confirm" class="mt-tear-confirm-submit">利用を確定する</button>
+          </form>
+        </div>
+      </dialog>
+    `;
+  }
+
+  function renderTearControlsMarkup(prefix) {
+    return `
+      <div class="mt-tear-stage" id="${prefix}-tear-mount"></div>
+      <div class="mt-tear-footer">
+        <p class="mt-tear-multi-info" id="${prefix}-multi-info" hidden></p>
+        <div class="mt-tear-status-box" id="${prefix}-status-box" hidden></div>
+        <div class="mt-tear-caution" id="${prefix}-caution" hidden>
+          <span class="mt-tear-caution-icon" aria-hidden="true">${TEAR_CAUTION_SVG}</span>
+          <span class="mt-tear-caution-text">
+            <span>お会計時にスタッフの前でスワイプしてください。</span>
+            <strong>一度確定すると元に戻せません。</strong>
+          </span>
+        </div>
+        <div class="mt-tear-primary-actions">
+          <button type="button" class="mt-tear-reset-btn" id="${prefix}-reset-btn" hidden>次の会計用にリセット</button>
+          <button type="button" class="mt-tear-done-close-btn" id="${prefix}-done-close-btn" hidden>閉じる</button>
+          <button type="button" class="mt-tear-fallback-link" id="${prefix}-fallback-btn" hidden>スワイプできない場合はこちら</button>
+        </div>
+        <p class="mt-tear-code-caption" id="${prefix}-code-caption">店舗確認用コード：<span class="mt-tear-code-val" id="${prefix}-code">-</span></p>
+      </div>
+    `;
+  }
+
+  function createCouponTearSession(config) {
+    const {
+      couponId,
+      tearMount,
+      headingEl,
+      multiInfoEl,
+      statusBoxEl,
+      cautionEl,
+      fallbackBtn,
+      resetBtn,
+      doneCloseBtn,
+      soundBtn,
+      codeEl,
+      closeBtn,
+      confirmDialog,
+      onDoneClose,
+      onAfterChange
+    } = config;
+
+    let destroyed = false;
+    let tearCtrl = null;
+    let confirmLightDismissBound = false;
+
+    const findCoupon = () => {
+      const state = store.getState();
+      return (state.coupons || []).find(item => item.id === couponId) || null;
+    };
+
+    const syncSoundButton = () => {
+      if (!soundBtn) return;
+      const muted = tearCtrl
+        ? tearCtrl.isMuted()
+        : Boolean(window.MachirikuTicketTear?.isMuted?.());
+      const label = muted ? '効果音をオンにする' : '効果音をオフにする';
+      soundBtn.setAttribute('aria-pressed', String(!muted));
+      soundBtn.setAttribute('aria-label', label);
+      soundBtn.setAttribute('title', label);
+      soundBtn.classList.toggle('is-muted', muted);
+      soundBtn.innerHTML = muted ? TEAR_SOUND_OFF_SVG : TEAR_SOUND_ON_SVG;
+    };
+
+    const setCautionWarning = () => {
+      if (!cautionEl) return;
+      cautionEl.className = 'mt-tear-caution';
+      cautionEl.innerHTML = `<span class="mt-tear-caution-icon" aria-hidden="true">${TEAR_CAUTION_SVG}</span><span class="mt-tear-caution-text"><span>お会計時にスタッフの前でスワイプしてください。</span><strong>一度確定すると元に戻せません。</strong></span>`;
+      cautionEl.hidden = false;
+    };
+
+    const setCautionCompleted = (redeemedAt) => {
+      if (!cautionEl) return;
+      cautionEl.className = 'mt-tear-caution is-completed';
+      cautionEl.replaceChildren();
+      const icon = document.createElement('span');
+      icon.className = 'mt-tear-caution-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = TEAR_CHECK_SVG;
+      const textWrap = document.createElement('span');
+      textWrap.className = 'mt-tear-caution-text';
+      const msg = document.createElement('strong');
+      msg.textContent = `利用を確定しました（利用日時：${redeemedAt || '利用完了'}）`;
+      textWrap.appendChild(msg);
+      cautionEl.appendChild(icon);
+      cautionEl.appendChild(textWrap);
+      cautionEl.hidden = false;
+    };
+
+    const syncFooterState = (couponObj, st, mode) => {
+      if (headingEl) headingEl.textContent = st.usable || mode === 'completed' || mode === 'settled_multi' ? 'クーポンを使う' : 'クーポン詳細';
+      if (codeEl) codeEl.textContent = couponObj?.code || '-';
+
+      if (mode === 'tearing') {
+        if (cautionEl) cautionEl.hidden = true;
+        if (fallbackBtn) fallbackBtn.hidden = true;
+        if (resetBtn) resetBtn.hidden = true;
+        if (doneCloseBtn) doneCloseBtn.hidden = true;
+        if (statusBoxEl) statusBoxEl.hidden = true;
+        if (soundBtn) soundBtn.hidden = false;
+        return;
+      }
+
+      const isMulti = couponObj?.usageMode === 'multi';
+      const usedTimes = Math.max(0, Number(couponObj?.myUsedCount) || 0);
+
+      if (mode === 'settled_multi') {
+        if (multiInfoEl) {
+          multiInfoEl.textContent = `これまでの利用回数: ${usedTimes.toLocaleString('ja-JP')}回（最終: ${couponObj?.redeemedAt || '利用済み'}）`;
+          multiInfoEl.hidden = false;
+        }
+        if (statusBoxEl) statusBoxEl.hidden = true;
+        setCautionCompleted(couponObj?.redeemedAt);
+        if (fallbackBtn) fallbackBtn.hidden = true;
+        if (resetBtn) resetBtn.hidden = false;
+        if (doneCloseBtn) doneCloseBtn.hidden = false;
+        if (soundBtn) soundBtn.hidden = false;
+        return;
+      }
+
+      if (mode === 'completed') {
+        if (multiInfoEl) multiInfoEl.hidden = true;
+        if (statusBoxEl) statusBoxEl.hidden = true;
+        setCautionCompleted(couponObj?.redeemedAt);
+        if (fallbackBtn) fallbackBtn.hidden = true;
+        if (resetBtn) resetBtn.hidden = true;
+        if (doneCloseBtn) doneCloseBtn.hidden = false;
+        if (soundBtn) soundBtn.hidden = true;
+        return;
+      }
+
+      if (st.usable) {
+        if (multiInfoEl) {
+          if (isMulti && usedTimes > 0) {
+            multiInfoEl.textContent = `これまでの利用回数: ${usedTimes.toLocaleString('ja-JP')}回（最終: ${couponObj?.redeemedAt || '利用済み'}）`;
+            multiInfoEl.hidden = false;
+          } else {
+            multiInfoEl.hidden = true;
+          }
+        }
+        if (statusBoxEl) statusBoxEl.hidden = true;
+        setCautionWarning();
+        if (fallbackBtn) fallbackBtn.hidden = false;
+        if (resetBtn) resetBtn.hidden = true;
+        if (doneCloseBtn) doneCloseBtn.hidden = true;
+        if (soundBtn) soundBtn.hidden = false;
+      } else {
+        if (multiInfoEl) multiInfoEl.hidden = true;
+        if (cautionEl) cautionEl.hidden = true;
+        if (fallbackBtn) fallbackBtn.hidden = true;
+        if (resetBtn) resetBtn.hidden = true;
+        if (doneCloseBtn) doneCloseBtn.hidden = true;
+        if (soundBtn) soundBtn.hidden = true;
+        if (statusBoxEl) {
+          statusBoxEl.textContent = st.reason || 'このクーポンは利用できません';
+          statusBoxEl.className = 'mt-tear-status-box' + (st.statusKey === 'STOPPED' ? ' is-stopped' : '');
+          statusBoxEl.hidden = false;
+        }
+      }
+    };
+
+    const initialCoupon = findCoupon();
+    if (!initialCoupon) return null;
+    const initialState = getS30CouponState(initialCoupon);
+    syncFooterState(initialCoupon, initialState, 'idle');
+
+    if (tearMount && window.MachirikuTicketTear && typeof window.MachirikuTicketTear.mount === 'function') {
+      tearCtrl = window.MachirikuTicketTear.mount(tearMount, {
+        coupon: initialCoupon,
+        usable: initialState.usable,
+        statusKey: initialState.statusKey,
+        onCommit: () => {
+          if (destroyed) return { ok: false };
+          const res = store.redeemCoupon(couponId);
+          if (!res.success) {
+            const fresh = findCoupon() || initialCoupon;
+            const freshSt = getS30CouponState(fresh);
+            syncFooterState(fresh, freshSt, 'idle');
+            if (typeof onAfterChange === 'function') onAfterChange();
+            MachirikuApp.showToast(res.message || 'このクーポンは利用できません');
+            return { ok: false, coupon: fresh, statusKey: freshSt.statusKey };
+          }
+          const updated = res.coupon || findCoupon() || initialCoupon;
+          const nextSt = getS30CouponState(updated);
+          syncFooterState(updated, nextSt, 'tearing');
+          if (typeof onAfterChange === 'function') onAfterChange();
+          MachirikuApp.showToast(
+            updated.usageMode === 'multi'
+              ? 'クーポンを利用しました（期間中は再度ご利用いただけます）'
+              : 'クーポンを利用済みにしました'
+          );
+          return { ok: true, coupon: updated };
+        },
+        onSettled: (settledCoupon) => {
+          if (destroyed) return;
+          const latest = findCoupon() || settledCoupon || initialCoupon;
+          const latestSt = getS30CouponState(latest);
+          const canResetMulti = latest.usageMode === 'multi' && latestSt.usable;
+          syncFooterState(latest, latestSt, canResetMulti ? 'settled_multi' : 'completed');
+          const active = document.activeElement;
+          if (doneCloseBtn && (!active || active === document.body || active === fallbackBtn)) {
+            doneCloseBtn.focus();
+          } else if (closeBtn && (!active || active === document.body || active === fallbackBtn)) {
+            closeBtn.focus();
+          }
+        }
+      });
+    }
+
+    syncSoundButton();
+
+    const onConfirmClose = () => {
+      if (!confirmDialog) return;
+      const result = confirmDialog.returnValue;
+      confirmDialog.returnValue = '';
+      if (destroyed) return;
+      if (result === 'confirm' && tearCtrl) {
+        tearCtrl.triggerTear();
+      } else if (fallbackBtn && !fallbackBtn.hidden) {
+        fallbackBtn.focus();
+      }
+    };
+
+    if (confirmDialog && confirmDialog.dataset.lightDismissBound !== 'true') {
+      confirmDialog.dataset.lightDismissBound = 'true';
+      confirmLightDismissBound = true;
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        const isOutside = (ev) => {
+          const r = confirmDialog.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        confirmDialog.addEventListener('pointerdown', (ev) => {
+          pressedOutside = isOutside(ev);
+        });
+        confirmDialog.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && isOutside(ev)) confirmDialog.close('cancel');
+        });
+      }
+    }
+
+    const onFallbackClick = () => {
+      if (destroyed || !tearCtrl) return;
+      if (confirmDialog && typeof confirmDialog.showModal === 'function') {
+        confirmDialog.returnValue = '';
+        confirmDialog.showModal();
+      }
+    };
+
+    const onResetClick = () => {
+      if (destroyed) return;
+      const latest = findCoupon();
+      if (!latest) return;
+      const latestSt = getS30CouponState(latest);
+      syncFooterState(latest, latestSt, 'idle');
+      if (tearCtrl) tearCtrl.reset(latest, latestSt.usable, latestSt.statusKey);
+      if (latestSt.usable && fallbackBtn) fallbackBtn.focus();
+    };
+
+    const onDoneCloseClick = () => {
+      if (destroyed) return;
+      if (typeof onDoneClose === 'function') onDoneClose();
+    };
+
+    const onSoundClick = () => {
+      if (destroyed) return;
+      const currentMuted = tearCtrl
+        ? tearCtrl.isMuted()
+        : Boolean(window.MachirikuTicketTear?.isMuted?.());
+      const nextMuted = !currentMuted;
+      if (tearCtrl) tearCtrl.setMuted(nextMuted);
+      else window.MachirikuTicketTear?.setGlobalMuted?.(nextMuted);
+      syncSoundButton();
+    };
+
+    if (fallbackBtn) fallbackBtn.addEventListener('click', onFallbackClick);
+    if (resetBtn) resetBtn.addEventListener('click', onResetClick);
+    if (doneCloseBtn) doneCloseBtn.addEventListener('click', onDoneCloseClick);
+    if (soundBtn) soundBtn.addEventListener('click', onSoundClick);
+    if (confirmDialog) confirmDialog.addEventListener('close', onConfirmClose);
+
+    return {
+      refreshFromStore() {
+        if (destroyed) return;
+        const latest = findCoupon();
+        if (!latest) return;
+        const latestSt = getS30CouponState(latest);
+        if (!latestSt.usable) {
+          syncFooterState(latest, latestSt, 'idle');
+          if (tearCtrl) tearCtrl.reset(latest, false, latestSt.statusKey);
+        }
+      },
+      destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        if (confirmDialog) {
+          if (confirmDialog.open && typeof confirmDialog.close === 'function') {
+            confirmDialog.returnValue = '';
+            confirmDialog.close();
+          }
+          confirmDialog.removeEventListener('close', onConfirmClose);
+        }
+        if (fallbackBtn) fallbackBtn.removeEventListener('click', onFallbackClick);
+        if (resetBtn) resetBtn.removeEventListener('click', onResetClick);
+        if (doneCloseBtn) doneCloseBtn.removeEventListener('click', onDoneCloseClick);
+        if (soundBtn) soundBtn.removeEventListener('click', onSoundClick);
+        if (tearCtrl) {
+          tearCtrl.destroy();
+          tearCtrl = null;
+        }
+        void confirmLightDismissBound;
+      }
+    };
+  }
+
+  function getS30SourceTag(c) {
+    if (c.targetType === 'survey_respondent') return 'アンケートお礼';
+    if (c.targetType === 'all_voters') return '投票特典';
+    return '限定配信';
+  }
+
+  function getS30CouponState(c, todayIso = getS28TodayIso()) {
+    const isMulti = c.usageMode === 'multi';
+    if (!isMulti && c.isUsedByCurrentUser) {
+      return {
+        usable: false,
+        statusKey: 'USED',
+        label: '利用済み',
+        isLow: false,
+        isWarn: false,
+        reason: `利用済み（${c.redeemedAt || '利用完了'}）`
+      };
+    }
+    if (c.status === 'stopped' || c.manualPaused === true) {
+      return {
+        usable: false,
+        statusKey: 'STOPPED',
+        label: '利用停止中',
+        isLow: false,
+        isWarn: true,
+        reason: '現在利用停止中のためご利用いただけません'
+      };
+    }
+    if (c.expireDate && c.expireDate < todayIso) {
+      return {
+        usable: false,
+        statusKey: 'EXPIRED',
+        label: '期限終了',
+        isLow: false,
+        isWarn: false,
+        reason: '有効期限が終了しました'
+      };
+    }
+    const unlimited = isS28Unlimited(c);
+    const maxLimit = Number(c.maxLimit);
+    const usedCount = Math.max(0, Number(c.usedCount) || 0);
+    if (!unlimited && Number.isFinite(maxLimit) && maxLimit > 0 && usedCount >= maxLimit) {
+      return {
+        usable: false,
+        statusKey: 'LIMIT_REACHED',
+        label: '上限終了',
+        isLow: false,
+        isWarn: false,
+        reason: '利用上限に達したため終了しました'
+      };
+    }
+    const unit = getCouponLimitUnit(c.usageMode);
+    const remaining = (!unlimited && Number.isFinite(maxLimit) && maxLimit > 0) ? Math.max(0, maxLimit - usedCount) : null;
+    const isLow = remaining !== null && (remaining <= 15 || (remaining / maxLimit) <= 0.2);
+    return {
+      usable: true,
+      statusKey: 'USABLE',
+      label: isLow ? `残り${remaining.toLocaleString('ja-JP')}${unit}` : getS30SourceTag(c),
+      isLow,
+      isWarn: isLow,
+      remaining
+    };
+  }
+
+  function renderS30() {
+    const homeHref = resolveScreenHref('#s01');
     return `
       <section class="screen-view s30-view" data-screen="S30">
-        ${renderHeaderBanner("S30", "受け取ったクーポン・ウォレット", "地域住民", "投票やお礼アンケートで獲得したクーポン一覧です。店頭でお会計時に提示して利用できます。")}
+        <div class="s30-shell">
+          <nav class="s30-breadcrumb" aria-label="パンくずリスト">
+            <a class="s30-breadcrumb-link" href="${escapeHtml(homeHref)}">ホーム</a>
+            <span class="s30-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <span class="s30-breadcrumb-current" aria-current="page">受け取ったクーポン</span>
+          </nav>
 
-        ${myCoupons.length === 0 ? `
-          <div class="detail-card" style="text-align:center; padding:3rem 1.5rem;">
-            
-            <h3 style="font-size:1.15rem; font-weight:800; margin-bottom:0.5rem;">受け取ったクーポンはありません</h3>
-            <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:1.5rem;">
-              気になる空き店舗に投票するか、店舗の来店アンケートに答えると限定クーポンが届きます。
-            </p>
-            <a href="#s01" class="btn-primary">空き店舗に投票しに行く</a>
+          <div class="s30-page-head">
+            <div>
+              <h1 class="s30-page-title">受け取ったクーポン</h1>
+              <p class="s30-page-sub">お会計時に提示画面を開いて、スタッフにお見せください。</p>
+            </div>
+
+            <div class="s30-wallet-tabs" role="group" aria-label="クーポンの表示切替">
+              <button type="button" class="s30-tab-btn${s30ActiveTab === 'USABLE' ? ' is-active' : ''}" aria-pressed="${s30ActiveTab === 'USABLE'}" data-s30-tab="USABLE">
+                使えるクーポン <span class="s30-tab-count" id="s30-count-usable">0</span>
+              </button>
+              <button type="button" class="s30-tab-btn${s30ActiveTab === 'PAST' ? ' is-active' : ''}" aria-pressed="${s30ActiveTab === 'PAST'}" data-s30-tab="PAST">
+                利用済み・終了 <span class="s30-tab-count" id="s30-count-past">0</span>
+              </button>
+            </div>
           </div>
-        ` : `
-          <div class="coupons-grid">
-            ${myCoupons.map(c => {
-              const isStopped = c.status === 'stopped' || c.manualPaused === true;
-              const isSingleUsed = c.usageMode !== 'multi' && c.isUsedByCurrentUser;
-              return `
-              <div class="coupon-ticket-card${isStopped ? ' is-stopped' : ''}">
-                <div class="coupon-ticket-left">
-                  <div style="font-size:0.875rem; font-weight:700;">マチリク限定</div>
-                  <div class="coupon-discount-val">${escapeHtml(c.discountValue)}</div>
-                  <div style="font-size:0.875rem;">${escapeHtml(c.typeLabel)}</div>
-                </div>
-                <div class="coupon-ticket-notch"></div>
-                <div class="coupon-ticket-right">
-                  <div>
-                    <h4 class="coupon-title"><a href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${escapeHtml(c.title)}</a></h4>
-                    <div class="coupon-store-name">${escapeHtml(c.storeName)}${isStopped ? ' <span class="coupon-stopped-pill">利用停止中</span>' : ''}</div>
-                    <div style="font-size:0.875rem; color:var(--text-muted);">条件: ${escapeHtml(c.condition)}</div>
-                  </div>
-                  <div class="coupon-ticket-footer">
-                    <span class="coupon-ticket-expire">期限: 〜${escapeHtml(c.expireDate)}</span>
-                    <a class="btn-secondary coupon-ticket-cta" href="#s31?id=${escapeHtml(encodeURIComponent(c.id))}">${isSingleUsed ? '利用済みの内容' : (isStopped ? '詳細を見る' : '店頭で使う')}</a>
-                  </div>
-                </div>
+
+          <div class="s30-ticket-grid" id="s30-ticket-grid"></div>
+
+          <div class="s30-empty-card" id="s30-empty-card" hidden>
+            <p class="s30-empty-title" id="s30-empty-title">使えるクーポンはありません</p>
+            <p class="s30-empty-desc" id="s30-empty-desc">気になる空き店舗に投票するか、来店アンケートに答えると限定クーポンが届きます。</p>
+            <a class="s30-btn-inline-primary" id="s30-empty-action-btn" href="${escapeHtml(homeHref)}">空き店舗を探しに行く</a>
+          </div>
+        </div>
+
+        <dialog class="s30-redeem-dialog" id="s30-redeem-modal" closedby="any" aria-labelledby="s30-rd-title">
+          <div class="s30-redeem-panel mt-tear-panel">
+            <div class="mt-tear-header">
+              <h2 class="mt-tear-heading" id="s30-rd-title">クーポンを使う</h2>
+              <div class="mt-tear-header-actions">
+                ${renderTearSoundButtonMarkup('s30-rd')}
+                <button type="button" class="s30-redeem-close mt-tear-close" id="s30-rd-close" aria-label="閉じる" autofocus>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
               </div>
-            `;
-            }).join("")}
+            </div>
+            ${renderTearControlsMarkup('s30-rd')}
           </div>
-        `}
+        </dialog>
+
+        ${renderTearConfirmDialogMarkup('s30-rd')}
+
+        <dialog class="s30-store-dialog" id="s30-store-modal" closedby="any" aria-labelledby="s30-st-modal-title">
+          <div class="s30-store-modal-panel">
+            <div class="s30-store-modal-head">
+              <h2 class="s30-store-modal-title" id="s30-st-modal-title">店舗情報</h2>
+              <button type="button" class="s30-store-modal-close" id="s30-st-modal-close" aria-label="閉じる" autofocus>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <dl class="s30-store-info-list" id="s30-st-info-list"></dl>
+            <a class="s30-btn-use s30-store-open-link" id="s30-st-open-page-btn" href="${escapeHtml(resolveScreenHref('#s05'))}">開店のようす・店舗詳細を見る</a>
+          </div>
+        </dialog>
       </section>
     `;
   }
 
+  function initS30() {
+    if (typeof document === 'undefined') return;
+    const section = document.querySelector('.s30-view');
+    if (!section) return;
+
+    const el = {
+      grid: document.getElementById('s30-ticket-grid'),
+      emptyCard: document.getElementById('s30-empty-card'),
+      emptyTitle: document.getElementById('s30-empty-title'),
+      emptyDesc: document.getElementById('s30-empty-desc'),
+      emptyActionBtn: document.getElementById('s30-empty-action-btn'),
+      tabBtns: Array.from(section.querySelectorAll('[data-s30-tab]')),
+      countUsable: document.getElementById('s30-count-usable'),
+      countPast: document.getElementById('s30-count-past'),
+      modal: document.getElementById('s30-redeem-modal'),
+      rdClose: document.getElementById('s30-rd-close'),
+      rdTitle: document.getElementById('s30-rd-title'),
+      rdTearMount: document.getElementById('s30-rd-tear-mount'),
+      rdMultiInfo: document.getElementById('s30-rd-multi-info'),
+      rdStatusBox: document.getElementById('s30-rd-status-box'),
+      rdCaution: document.getElementById('s30-rd-caution'),
+      rdFallbackBtn: document.getElementById('s30-rd-fallback-btn'),
+      rdResetBtn: document.getElementById('s30-rd-reset-btn'),
+      rdDoneCloseBtn: document.getElementById('s30-rd-done-close-btn'),
+      rdSoundBtn: document.getElementById('s30-rd-sound-btn'),
+      rdCode: document.getElementById('s30-rd-code'),
+      rdConfirmDialog: document.getElementById('s30-rd-confirm-dialog'),
+      storeModal: document.getElementById('s30-store-modal'),
+      stModalTitle: document.getElementById('s30-st-modal-title'),
+      stModalClose: document.getElementById('s30-st-modal-close'),
+      stInfoList: document.getElementById('s30-st-info-list'),
+      stOpenPageBtn: document.getElementById('s30-st-open-page-btn')
+    };
+
+    const getMyCoupons = () => {
+      const state = store.getState();
+      const receivedIds = state.currentUser?.receivedCoupons;
+      if (!Array.isArray(receivedIds) || !receivedIds.length) return [];
+      const all = state.coupons || [];
+      return all.filter(c => receivedIds.includes(c.id));
+    };
+
+    const getConditionNoteText = (c) => {
+      const rules = Array.isArray(c.rules) ? c.rules.filter(Boolean) : [];
+      const minSpendNum = Number(c.minSpend);
+      const hasMinSpend = c.minSpend !== null && c.minSpend !== undefined && String(c.minSpend).trim() !== '' && Number.isFinite(minSpendNum) && minSpendNum > 0;
+      const note = c.conditionNote ? String(c.conditionNote).trim() : '';
+      if (note) return note;
+      if (!rules.length && !hasMinSpend && c.condition) return String(c.condition).trim();
+      return '';
+    };
+
+    const appendConditionPills = (container, c) => {
+      if (!container) return;
+      container.replaceChildren();
+      const modePill = document.createElement('span');
+      modePill.className = 's30-cond-pill is-sys';
+      modePill.textContent = c.usageMode === 'multi' ? '期間中何度でも' : '1人1回まで';
+      container.appendChild(modePill);
+
+      const minSpendNum = Number(c.minSpend);
+      if (c.minSpend !== null && c.minSpend !== undefined && String(c.minSpend).trim() !== '' && Number.isFinite(minSpendNum) && minSpendNum > 0) {
+        const sp = document.createElement('span');
+        sp.className = 's30-cond-pill';
+        sp.textContent = `お会計${Math.floor(minSpendNum).toLocaleString('ja-JP')}円以上`;
+        container.appendChild(sp);
+      }
+
+      const rules = Array.isArray(c.rules) ? c.rules.filter(Boolean) : [];
+      rules.forEach(rule => {
+        const p = document.createElement('span');
+        p.className = 's30-cond-pill';
+        p.textContent = rule;
+        container.appendChild(p);
+      });
+    };
+
+    const getStoreInfo = (c) => {
+      const prop = c?.propId ? store.getPropertyById(c.propId) : null;
+      const addressParts = [];
+      if (prop?.address) addressParts.push(String(prop.address).trim());
+      if (prop?.title && (!prop.address || !String(prop.address).includes(prop.buildingName || prop.title))) {
+        addressParts.push(String(prop.title).trim());
+      }
+      const targetHref = c?.propId
+        ? resolveScreenHref(`#s05?id=${encodeURIComponent(c.propId)}`)
+        : resolveScreenHref('#s05');
+      return {
+        storeName: c?.storeName || prop?.storePlan?.storeName || prop?.title || '店舗情報',
+        address: addressParts.length ? addressParts.join(' ') : '宇都宮市内',
+        access: prop?.access || '宇都宮エリア',
+        hours: prop?.storePlan?.businessHours || prop?.storeProfile?.businessHours || c?.businessHours || '店舗ページでご確認ください',
+        holiday: prop?.storePlan?.holiday || prop?.storeProfile?.holiday || c?.holiday || '不定休（店舗ページでご確認ください）',
+        href: targetHref
+      };
+    };
+
+    const formatFirstComeText = (maxLimit, usedCount, unit) => {
+      const rem = Math.max(0, Math.floor(maxLimit) - Math.max(0, Number(usedCount) || 0));
+      return `利用先着${Math.floor(maxLimit).toLocaleString('ja-JP')}${unit}（残り${rem.toLocaleString('ja-JP')}${unit}・上限到達で終了）`;
+    };
+
+    const openStoreModal = (c) => {
+      if (!el.storeModal || !c) return;
+      const info = getStoreInfo(c);
+      if (el.stModalTitle) el.stModalTitle.textContent = info.storeName;
+      if (el.stInfoList) {
+        el.stInfoList.replaceChildren();
+        [
+          ['所在地', info.address],
+          ['アクセス', info.access],
+          ['営業時間', info.hours],
+          ['定休日', info.holiday]
+        ].forEach(([k, v]) => {
+          const row = document.createElement('div');
+          row.className = 's30-store-info-row';
+          const ke = document.createElement('dt');
+          ke.className = 's30-store-info-key';
+          ke.textContent = k;
+          const ve = document.createElement('dd');
+          ve.className = 's30-store-info-val';
+          ve.textContent = v;
+          row.appendChild(ke);
+          row.appendChild(ve);
+          el.stInfoList.appendChild(row);
+        });
+      }
+      if (el.stOpenPageBtn) el.stOpenPageBtn.setAttribute('href', info.href);
+      if (typeof el.storeModal.showModal === 'function') {
+        el.storeModal.returnValue = '';
+        el.storeModal.showModal();
+      }
+    };
+
+    const openRedeemModal = (couponId) => {
+      if (!el.modal) return;
+      const c = getMyCoupons().find(item => item.id === couponId);
+      if (!c) return;
+      if (s30TearSession) {
+        s30TearSession.destroy();
+        s30TearSession = null;
+      }
+      if (typeof el.modal.showModal === 'function') {
+        el.modal.returnValue = '';
+        el.modal.showModal();
+      }
+      s30TearSession = createCouponTearSession({
+        couponId,
+        tearMount: el.rdTearMount,
+        headingEl: el.rdTitle,
+        multiInfoEl: el.rdMultiInfo,
+        statusBoxEl: el.rdStatusBox,
+        cautionEl: el.rdCaution,
+        fallbackBtn: el.rdFallbackBtn,
+        resetBtn: el.rdResetBtn,
+        doneCloseBtn: el.rdDoneCloseBtn,
+        soundBtn: el.rdSoundBtn,
+        codeEl: el.rdCode,
+        closeBtn: el.rdClose,
+        confirmDialog: el.rdConfirmDialog,
+        onDoneClose: () => el.modal?.close('close'),
+        onAfterChange: renderWallet
+      });
+    };
+
+    const renderWallet = () => {
+      const todayIso = getS28TodayIso();
+      const myCoupons = getMyCoupons();
+      const usableList = myCoupons.filter(c => getS30CouponState(c, todayIso).usable);
+      const pastList = myCoupons.filter(c => !getS30CouponState(c, todayIso).usable);
+
+      if (el.countUsable) el.countUsable.textContent = String(usableList.length);
+      if (el.countPast) el.countPast.textContent = String(pastList.length);
+
+      el.tabBtns.forEach(btn => {
+        const active = btn.dataset.s30Tab === s30ActiveTab;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+
+      const list = s30ActiveTab === 'USABLE' ? usableList : pastList;
+      if (el.grid) el.grid.replaceChildren();
+
+      if (!list.length) {
+        if (el.grid) el.grid.hidden = true;
+        if (el.emptyCard) el.emptyCard.hidden = false;
+        if (s30ActiveTab === 'USABLE') {
+          if (el.emptyTitle) el.emptyTitle.textContent = '使えるクーポンはありません';
+          if (el.emptyDesc) el.emptyDesc.textContent = '気になる空き店舗に投票するか、来店アンケートに答えると限定クーポンが届きます。';
+          if (el.emptyActionBtn) el.emptyActionBtn.hidden = false;
+        } else {
+          if (el.emptyTitle) el.emptyTitle.textContent = '利用済み・終了したクーポンはありません';
+          if (el.emptyDesc) el.emptyDesc.textContent = '店頭で利用したクーポンや停止・期限切れのクーポンがここに表示されます。';
+          if (el.emptyActionBtn) el.emptyActionBtn.hidden = true;
+        }
+        return;
+      }
+
+      if (el.grid) el.grid.hidden = false;
+      if (el.emptyCard) el.emptyCard.hidden = true;
+
+      list.forEach(c => {
+        const st = getS30CouponState(c, todayIso);
+        const unlimited = isS28Unlimited(c);
+        const maxLimit = Number(c.maxLimit);
+        const unit = getCouponLimitUnit(c.usageMode);
+        const noteText = getConditionNoteText(c);
+
+        const card = document.createElement('article');
+        card.className = 's30-ticket-card' + (st.usable ? '' : ' is-inactive');
+
+        const top = document.createElement('div');
+        top.className = 's30-ticket-top';
+
+        const topRow = document.createElement('div');
+        topRow.className = 's30-ticket-top-row';
+        const storeEl = document.createElement('button');
+        storeEl.type = 'button';
+        storeEl.className = 's30-ticket-store-link';
+        storeEl.setAttribute('aria-label', `${c.storeName || '店舗'}の店舗情報を見る`);
+        const storeNameSpan = document.createElement('span');
+        storeNameSpan.textContent = c.storeName || '';
+        storeEl.appendChild(storeNameSpan);
+        storeEl.insertAdjacentHTML('beforeend', '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>');
+        storeEl.addEventListener('click', () => openStoreModal(c));
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 's30-ticket-badge-top' + (st.isWarn ? ' is-warn' : '');
+        badgeEl.textContent = st.label;
+        topRow.appendChild(storeEl);
+        topRow.appendChild(badgeEl);
+
+        const benefitEl = document.createElement('div');
+        benefitEl.className = 's30-ticket-benefit';
+        benefitEl.textContent = c.discountValue || '';
+
+        top.appendChild(topRow);
+        top.appendChild(benefitEl);
+        card.appendChild(top);
+
+        const divider = document.createElement('div');
+        divider.className = 's30-ticket-divider';
+        divider.setAttribute('aria-hidden', 'true');
+        const dash = document.createElement('div');
+        dash.className = 's30-ticket-dash';
+        divider.appendChild(dash);
+        card.appendChild(divider);
+
+        const body = document.createElement('div');
+        body.className = 's30-ticket-body';
+
+        const titleEl = document.createElement('h2');
+        titleEl.className = 's30-ticket-title';
+        titleEl.textContent = c.title || '';
+        body.appendChild(titleEl);
+
+        const meta = document.createElement('div');
+        meta.className = 's30-ticket-meta';
+
+        const expRow = document.createElement('div');
+        expRow.className = 's30-ticket-meta-row';
+        expRow.innerHTML = '<svg class="s30-ticket-meta-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>';
+        const expSpan = document.createElement('span');
+        expSpan.textContent = formatCouponJpDate(c.expireDate);
+        expRow.appendChild(expSpan);
+        meta.appendChild(expRow);
+
+        if (!unlimited && Number.isFinite(maxLimit) && maxLimit > 0) {
+          const limRow = document.createElement('div');
+          limRow.className = 's30-ticket-limit-row' + (st.isLow ? ' is-low' : '');
+          limRow.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
+          const limSpan = document.createElement('span');
+          limSpan.textContent = formatFirstComeText(maxLimit, c.usedCount, unit);
+          limRow.appendChild(limSpan);
+          meta.appendChild(limRow);
+        }
+
+        body.appendChild(meta);
+
+        const tags = document.createElement('div');
+        tags.className = 's30-cond-tags';
+        appendConditionPills(tags, c);
+        body.appendChild(tags);
+
+        if (noteText) {
+          const note = document.createElement('p');
+          note.className = 's30-cond-note';
+          note.textContent = `※ ${noteText}`;
+          body.appendChild(note);
+        }
+
+        const footer = document.createElement('div');
+        footer.className = 's30-ticket-footer';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        if (st.usable) {
+          btn.className = 's30-btn-use';
+          btn.innerHTML = '<span>提示画面を開く</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+        } else {
+          btn.className = 's30-btn-view-muted';
+          btn.textContent = `${st.label}の内容を見る`;
+        }
+        btn.addEventListener('click', () => openRedeemModal(c.id));
+        footer.appendChild(btn);
+
+        const storeBtn = document.createElement('button');
+        storeBtn.type = 'button';
+        storeBtn.className = 's30-store-info-link';
+        storeBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg><span>店舗の場所・営業時間を見る</span>';
+        storeBtn.addEventListener('click', () => openStoreModal(c));
+        footer.appendChild(storeBtn);
+        body.appendChild(footer);
+
+        card.appendChild(body);
+        if (el.grid) el.grid.appendChild(card);
+      });
+    };
+
+    renderWallet();
+
+    if (section.dataset.s30Bound === 'true') return;
+    section.dataset.s30Bound = 'true';
+
+    el.tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        s30ActiveTab = btn.dataset.s30Tab || 'USABLE';
+        renderWallet();
+      });
+    });
+
+    const bindLightDismiss = (dialog) => {
+      if (!dialog) return;
+      if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
+        const isOutside = (ev) => {
+          const r = dialog.getBoundingClientRect();
+          return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        dialog.addEventListener('pointerdown', (ev) => {
+          pressedOutside = isOutside(ev);
+        });
+        dialog.addEventListener('pointerup', (ev) => {
+          if (pressedOutside && isOutside(ev)) dialog.close('close');
+        });
+      }
+      dialog.addEventListener('close', () => {
+        dialog.returnValue = '';
+      });
+    };
+
+    bindLightDismiss(el.modal);
+    bindLightDismiss(el.storeModal);
+
+    if (el.modal) {
+      el.modal.addEventListener('close', () => {
+        if (s30TearSession) {
+          s30TearSession.destroy();
+          s30TearSession = null;
+        }
+      });
+    }
+
+    if (el.rdClose && el.modal) {
+      el.rdClose.addEventListener('click', () => el.modal.close('close'));
+    }
+    if (el.stModalClose && el.storeModal) {
+      el.stModalClose.addEventListener('click', () => el.storeModal.close('close'));
+    }
+
+    s30RefreshHandler = () => {
+      renderWallet();
+      if (el.modal?.open && s30TearSession) {
+        s30TearSession.refreshFromStore();
+      }
+    };
+    if (typeof window !== 'undefined' && !s30StorageBound) {
+      s30StorageBound = true;
+      const storageKey = store.getStorageKey?.() || '';
+      const refreshFromStorage = () => {
+        if (!document.querySelector('.s30-view')) return;
+        const synced = store.syncCouponsFromStorage?.();
+        if (synced?.changed && typeof s30RefreshHandler === 'function') s30RefreshHandler();
+      };
+      window.addEventListener('storage', (ev) => {
+        if (!storageKey || ev.key === storageKey) refreshFromStorage();
+      });
+      window.addEventListener('focus', refreshFromStorage);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') refreshFromStorage();
+      });
+    }
+  }
+
   // =========================================================================
-  // S31: クーポン提示・利用 (STORES 仕様)
+  // S31: クーポン提示・利用 (電子チケットもぎり仕様)
   // =========================================================================
+  function destroyS31() {
+    if (s31TearSession) {
+      s31TearSession.destroy();
+      s31TearSession = null;
+    }
+    s31RefreshHandler = null;
+  }
+
   function renderS31(params) {
     const couponId = params?.id || "cpn-001";
     const state = store.getState();
-    const coupon = state.coupons.find(c => c.id === couponId) || state.coupons[0];
+    const coupon = (state.coupons || []).find(c => c.id === couponId) || (state.coupons || [])[0];
     if (!coupon) return renderEmptyState('S31', "クーポンが見つかりません", "受け取ったクーポンの一覧を確認してください。", "#s30", "クーポン一覧へ");
-    const isMulti = coupon.usageMode === 'multi';
-    const isStopped = coupon.status === 'stopped' || coupon.manualPaused === true;
-    const isUsed = !isMulti && coupon.isUsedByCurrentUser;
-    const limitNum = Number(coupon.maxLimit);
-    const isLimitReached = !coupon.unlimited && Number.isFinite(limitNum) && limitNum > 0 && (Number(coupon.usedCount) || 0) >= limitNum;
+    const homeHref = resolveScreenHref('#s01');
+    const walletHref = resolveScreenHref('#s30');
+    const st = getS30CouponState(coupon);
 
     return `
-      <section class="screen-view s31-view" data-screen="S31">
-        ${renderHeaderBanner("S31", "クーポン提示・店頭消込", "地域住民", "お会計時に店員様にお見せください。消込確定ボタンでご利用済みになります。", [{ label: "クーポン一覧", hash: "#s30" }, { label: "クーポンを使う" }])}
+      <section class="screen-view s30-view s31-view" data-screen="S31" data-coupon-id="${escapeHtml(coupon.id)}">
+        <div class="s30-shell s31-shell">
+          <nav class="s30-breadcrumb" aria-label="パンくずリスト">
+            <a class="s30-breadcrumb-link" href="${escapeHtml(homeHref)}">ホーム</a>
+            <span class="s30-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <a class="s30-breadcrumb-link" href="${escapeHtml(walletHref)}">受け取ったクーポン</a>
+            <span class="s30-breadcrumb-sep" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </span>
+            <span class="s30-breadcrumb-current" aria-current="page">クーポンを使う</span>
+          </nav>
 
-        <div class="redemption-panel">
-          <div class="used-stamp ${isUsed ? 'is-stamped' : ''}" id="used-stamp-mark"${isUsed ? '' : ' aria-hidden="true"'}>利用済</div>
-
-          <div style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.25rem;">${escapeHtml(coupon.storeName)}</div>
-          <h2 style="font-size:1.35rem; font-weight:900; color:var(--primary-800); margin-bottom:0.75rem;">${escapeHtml(coupon.title)}</h2>
-          
-          <div style="background-color:var(--bg-subtle); padding:1rem;  margin-bottom:1.5rem;">
-            <div style="font-size:2rem; font-weight:900; color:var(--accent-price);">${escapeHtml(coupon.discountValue)}</div>
-            <div style="font-size:0.875rem; color:var(--text-sub); margin-top:0.25rem;">条件: ${escapeHtml(coupon.condition)}</div>
-            <div style="font-size:0.875rem; color:var(--text-muted); margin-top:0.25rem;">有効期限: 〜 ${escapeHtml(coupon.expireDate || '未設定')}</div>
+          <div class="s31-card mt-tear-panel">
+            <div class="mt-tear-header">
+              <h1 class="mt-tear-heading s31-heading" id="s31-heading">${st.usable ? 'クーポンを使う' : 'クーポン詳細'}</h1>
+              <div class="mt-tear-header-actions">
+                ${renderTearSoundButtonMarkup('s31')}
+                <a class="s31-back-pill" href="${escapeHtml(walletHref)}">一覧へ戻る</a>
+              </div>
+            </div>
+            ${renderTearControlsMarkup('s31')}
           </div>
 
-          <!-- クーポンバーコード表示 -->
-          <div style="margin-bottom:1.5rem;">
-            <div style="background-color:var(--bg-card); border:1px solid var(--border-strong); padding:0.75rem; display:inline-block; border-radius:var(--radius-sm);">
-              <div style="font-size:0.875rem; color:var(--text-sub);">クーポン番号</div>
-              <div style="font-size:0.875rem; color:var(--text-muted); font-family:monospace; margin-top:0.25rem;">${escapeHtml(coupon.code)}</div>
-            </div>
-          </div>
+          ${renderTearConfirmDialogMarkup('s31')}
 
-          ${isUsed ? `
-            <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
-              このクーポンはご利用済みです（${escapeHtml(coupon.redeemedAt || '利用完了')}）
-            </div>
-          ` : isStopped ? `
-            <div style="color:#92400e; background:#fef3c7; border:1px solid #fcd34d; border-radius:8px; padding:0.75rem 1rem; font-weight:700; font-size:0.9375rem; margin-top:1rem;">
-              このクーポンは現在利用停止中のためご利用いただけません
-            </div>
-          ` : isLimitReached ? `
-            <div style="color:var(--accent-price); font-weight:800; font-size:1rem; margin-top:1rem;">
-              このクーポンは利用上限に達しました
-            </div>
-          ` : `
-            <div style="margin-top:1rem;">
-              ${isMulti ? `
-                <p style="font-size:0.875rem; color:var(--primary-700); font-weight:700; margin-bottom:0.5rem;">
-                  期間中何度でも利用できます（累計利用: ${escapeHtml(coupon.usedCount || 0)}回${coupon.unlimited || !limitNum ? '' : ` / 上限 ${escapeHtml(limitNum)}回`}）
-                </p>
-              ` : ''}
-              <p style="font-size:0.875rem; color:var(--text-muted); margin-bottom:0.75rem;">
-                注意: 必ずお会計時に店員様の前で押してください
-              </p>
-              <button type="button" class="btn-primary" style="width:100%; padding:0.85rem; font-size:1rem; background-color:var(--accent-price);" onclick="MachirikuScreens.handleRedeemCoupon('${escapeHtml(coupon.id)}')">
-                店員様が確認して利用を確定する
-              </button>
-            </div>
-          `}
+          <div class="s31-bottom-nav">
+            <a class="s31-back-link" href="${escapeHtml(walletHref)}">受け取ったクーポン一覧へ戻る</a>
+          </div>
         </div>
       </section>
     `;
+  }
+
+  function initS31(params) {
+    if (typeof document === 'undefined') return;
+    destroyS31();
+    const section = document.querySelector('.s31-view');
+    if (!section) return;
+    const couponId = section.getAttribute('data-coupon-id') || params?.id || 'cpn-001';
+    s31TearSession = createCouponTearSession({
+      couponId,
+      tearMount: document.getElementById('s31-tear-mount'),
+      headingEl: document.getElementById('s31-heading'),
+      multiInfoEl: document.getElementById('s31-multi-info'),
+      statusBoxEl: document.getElementById('s31-status-box'),
+      cautionEl: document.getElementById('s31-caution'),
+      fallbackBtn: document.getElementById('s31-fallback-btn'),
+      resetBtn: document.getElementById('s31-reset-btn'),
+      doneCloseBtn: document.getElementById('s31-done-close-btn'),
+      soundBtn: document.getElementById('s31-sound-btn'),
+      codeEl: document.getElementById('s31-code'),
+      confirmDialog: document.getElementById('s31-confirm-dialog'),
+      onDoneClose: () => MachirikuApp.navigate('s30')
+    });
+
+    s31RefreshHandler = () => {
+      if (s31TearSession) s31TearSession.refreshFromStore();
+    };
+    if (typeof window !== 'undefined' && !s31StorageBound) {
+      s31StorageBound = true;
+      const storageKey = store.getStorageKey?.() || '';
+      const refreshFromStorage = () => {
+        if (!document.querySelector('.s31-view')) return;
+        const synced = store.syncCouponsFromStorage?.();
+        if (synced?.changed && typeof s31RefreshHandler === 'function') s31RefreshHandler();
+      };
+      window.addEventListener('storage', (ev) => {
+        if (!storageKey || ev.key === storageKey) refreshFromStorage();
+      });
+      window.addEventListener('focus', refreshFromStorage);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') refreshFromStorage();
+      });
+    }
   }
 
   // =========================================================================
@@ -9150,6 +10007,9 @@ window.MachirikuScreens = (function() {
     handleCreateCouponSubmit,
     initS28,
     initS29,
+    initS30,
+    initS31,
+    destroyS31,
     handleRedeemCoupon,
     handleApplyPr,
     markAllNotifsRead,

@@ -3,7 +3,7 @@
   <jsp:param name="title" value="出店計画の作成・公開 | マチリク" />
   <jsp:param name="description" value="契約完了した店舗の開店予定日・進捗状況・住民へのメッセージを投稿して公開します。" />
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>
 
     <section id="s15-section" class="screen-view s15-view" data-screen="S15">
@@ -202,5 +202,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s15" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>

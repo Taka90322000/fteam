@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261221_coupon_mvc_v3";
+    assetVersion = "20261226_coupon_mvc_v4";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -137,6 +137,7 @@
   <script defer src="${pageContext.request.contextPath}/js/data.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/map.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/store.js?v=<%= Html.escape(assetVersion) %>"></script>
+  <script defer src="${pageContext.request.contextPath}/js/ticket-tear.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/screens.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/property-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/matching-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
@@ -256,7 +257,11 @@
         '#s27': '/jp/machiriku/servlet/survey/SurveyResult.action',
         '#b07': '/jp/machiriku/servlet/survey/SurveyResult.action',
         '#s28': '/jp/machiriku/servlet/coupon/CouponManage.action',
-        '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action'
+        '#s29': '/jp/machiriku/servlet/coupon/CouponAdd.action',
+        '#s30': '/jp/machiriku/servlet/coupon/CouponList.action',
+        '#r04': '/jp/machiriku/servlet/coupon/CouponList.action',
+        '#s31': '/jp/machiriku/servlet/coupon/CouponUse.action',
+        '#r05': '/jp/machiriku/servlet/coupon/CouponUse.action'
       };
       function checkServletRedirect() {
         var rawHash = window.location.hash || '';

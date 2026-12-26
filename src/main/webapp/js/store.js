@@ -2113,18 +2113,19 @@ window.MachirikuStore = (function() {
     return { success: true, coupon: cpn };
   }
 
-  // クーポン消込・利用 (S31)
+  // クーポン消込・利用 (S30 / S31)
   function redeemCoupon(couponId) {
     const cpn = state.coupons.find(c => c.id === couponId);
     if (!cpn) return { success: false, code: "NOT_FOUND", message: "クーポンが見つかりません" };
-    if (cpn.status === "stopped" || (cpn.status && cpn.status !== "active")) {
+    if (cpn.status === "stopped" || cpn.manualPaused === true || (cpn.status && cpn.status !== "active")) {
       return { success: false, code: "STOPPED", message: "このクーポンは現在利用停止中のためご利用いただけません" };
     }
     if (isCouponExpired(cpn)) {
       return { success: false, code: "EXPIRED", message: "このクーポンは有効期限が切れているためご利用いただけません" };
     }
+    const isUnlimited = cpn.unlimited === true || cpn.maxLimit == null || Number(cpn.maxLimit) <= 0;
     const limit = Number(cpn.maxLimit);
-    if (Number.isFinite(limit) && limit > 0 && (Number(cpn.usedCount) || 0) >= limit) {
+    if (!isUnlimited && Number.isFinite(limit) && limit > 0 && (Number(cpn.usedCount) || 0) >= limit) {
       return { success: false, code: "LIMIT_REACHED", message: "このクーポンは利用上限に達しました" };
     }
     if (cpn.usageMode !== "multi" && cpn.isUsedByCurrentUser) return { success: false, code: "ALREADY_USED", message: "このクーポンは既にご利用済みです" };
@@ -2133,9 +2134,12 @@ window.MachirikuStore = (function() {
       cpn.isUsedByCurrentUser = true;
     }
     cpn.usedCount = (Number(cpn.usedCount) || 0) + 1;
-    cpn.redeemedAt = new Date().toLocaleString("ja-JP");
+    cpn.myUsedCount = (Number(cpn.myUsedCount) || 0) + 1;
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    cpn.redeemedAt = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
-    notify();
+    notify('coupon_redeem', { couponId: cpn.id });
     return { success: true, coupon: cpn };
   }
 

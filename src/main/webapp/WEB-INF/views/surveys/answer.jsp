@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店後アンケート回答 | マチリク" />
   <jsp:param name="description" value="お店のご利用満足度とご感想をお送りください。お礼クーポンが設定されている店舗では回答後にクーポンを受け取れます。" />
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>
 
     <section id="r03-section" class="screen-view r03-view" data-screen="R03">
@@ -37,7 +37,7 @@
           <div id="r03-complete-coupon-box" class="r03-coupon-ticket" hidden></div>
 
           <div class="r03-complete-actions">
-            <a id="r03-coupon-wallet-link" class="r03-btn r03-btn-primary" href="${pageContext.request.contextPath}/index.jsp#s30" hidden>受け取ったクーポンを確認する</a>
+            <a id="r03-coupon-wallet-link" class="r03-btn r03-btn-primary" href="${pageContext.request.contextPath}/jp/machiriku/servlet/coupon/CouponList.action" hidden>受け取ったクーポンを確認する</a>
             <div class="r03-complete-sub-actions">
               <a class="r03-btn r03-btn-secondary" href="${pageContext.request.contextPath}/matching/progress.jsp">開店のようすを見る</a>
               <a class="r03-btn r03-btn-secondary" href="${pageContext.request.contextPath}/index.jsp#s01">ホームへ戻る</a>
@@ -102,5 +102,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s26" />
-  <jsp:param name="assetVersion" value="20261221_coupon_mvc_v3" />
+  <jsp:param name="assetVersion" value="20261226_coupon_mvc_v4" />
 </jsp:include>
