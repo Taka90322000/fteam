@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261226_notify_mvc_v1";
+    assetVersion = "20261226_notify_s19_mvc_v1";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -249,6 +249,7 @@
         '#s13': '/matching/offer.jsp',
         '#s14': '/matching/contract.jsp',
         '#s15': '/matching/opening-plan.jsp',
+        '#s19': '/jp/machiriku/servlet/notification/NotificationSettings.action',
         '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
         '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
         '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',

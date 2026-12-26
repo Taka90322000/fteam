@@ -3,7 +3,7 @@
   <jsp:param name="title" value="来店アンケート集計 | マチリク" />
   <jsp:param name="description" value="店舗アンケートの回答数、平均満足度、設問別内訳、属性別クロス集計、お客様の自由記述コメントを確認します。" />
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
 </jsp:include>
 
     <section id="b07-section" class="screen-view b07-view" data-screen="B07">
@@ -374,5 +374,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s27" />
-  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
 </jsp:include>

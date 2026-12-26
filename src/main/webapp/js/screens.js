@@ -104,6 +104,7 @@ window.MachirikuScreens = (function() {
     '#s13': '/matching/offer.jsp',
     '#s14': '/matching/contract.jsp',
     '#s15': '/matching/opening-plan.jsp',
+    '#s19': '/jp/machiriku/servlet/notification/NotificationSettings.action',
     '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',
@@ -6270,39 +6271,311 @@ window.MachirikuScreens = (function() {
   // =========================================================================
   // S19: 通知・オファー条件設定 (全員)
   // =========================================================================
+  const S19_AREA_OPTIONS = [
+    { value: 'central-all', label: '宇都宮市中心市街地 全域' },
+    { value: 'orion', label: 'オリオン通り・江野町エリア' },
+    { value: 'odori', label: '宇都宮駅西口・大通りエリア' },
+    { value: 'tobu', label: '東武宇都宮駅・池上町エリア' },
+    { value: 'kamagawa', label: '釜川・二荒山神社周辺エリア' }
+  ];
+  let s19SavedSnapshot = null;
+  let s19SnackbarTimer = 0;
+  let s19SnackbarPaused = false;
+
+  function s19SupportsPopover() {
+    if (typeof HTMLElement === 'undefined') return false;
+    return 'popover' in HTMLElement.prototype;
+  }
+
+  function s19GetSavedSettings() {
+    if (typeof store.getNotificationSettings === 'function') {
+      return store.getNotificationSettings();
+    }
+    return { email: true, line: true, sms: false, area: 'central-all', updatedAt: null };
+  }
+
+  function s19Announce(message) {
+    if (typeof document === 'undefined') return;
+    const announcer = document.getElementById('s19-live-announcer');
+    if (announcer) {
+      announcer.textContent = '';
+      setTimeout(() => {
+        announcer.textContent = message;
+      }, 30);
+    }
+  }
+
+  function s19ClearSnackbarTimer() {
+    if (s19SnackbarTimer) {
+      clearTimeout(s19SnackbarTimer);
+      s19SnackbarTimer = 0;
+    }
+  }
+
+  function s19HideSnackbar() {
+    s19ClearSnackbarTimer();
+    if (typeof document === 'undefined') return;
+    const snackbar = document.getElementById('s19-snackbar');
+    if (!snackbar) return;
+    if (s19SupportsPopover() && typeof snackbar.hidePopover === 'function') {
+      try {
+        if (snackbar.matches(':popover-open')) {
+          snackbar.hidePopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.remove('is-visible');
+  }
+
+  function s19ScheduleSnackbarHide() {
+    s19ClearSnackbarTimer();
+    if (s19SnackbarPaused) return;
+    s19SnackbarTimer = setTimeout(() => {
+      const snackbar = typeof document !== 'undefined' ? document.getElementById('s19-snackbar') : null;
+      if (snackbar && snackbar.contains(document.activeElement)) return;
+      s19HideSnackbar();
+    }, 3200);
+  }
+
+  function s19ShowSnackbar(message) {
+    if (typeof document === 'undefined') return;
+    const snackbar = document.getElementById('s19-snackbar');
+    if (!snackbar) return;
+    snackbar.textContent = message;
+    if (s19SupportsPopover() && typeof snackbar.showPopover === 'function') {
+      try {
+        if (!snackbar.matches(':popover-open')) {
+          snackbar.showPopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.add('is-visible');
+    s19Announce(message);
+    s19SnackbarPaused = false;
+    s19ScheduleSnackbarHide();
+  }
+
+  function s19ReadFormValues() {
+    const chEmail = document.getElementById('s19-ch-email');
+    const chLine = document.getElementById('s19-ch-line');
+    const chSms = document.getElementById('s19-ch-sms');
+    const areaSelect = document.getElementById('s19-area-select');
+    return {
+      email: Boolean(chEmail?.checked),
+      line: Boolean(chLine?.checked),
+      sms: Boolean(chSms?.checked),
+      area: areaSelect?.value || 'central-all'
+    };
+  }
+
   function renderS19() {
+    const saved = s19GetSavedSettings();
+    const homeHref = resolveScreenHref('#s01');
+    const notifHref = resolveScreenHref('#s06');
+    const selfHref = resolveScreenHref('#s19');
+
     return `
-      <section class="screen-view s19-view" data-screen="S19">
-        ${renderHeaderBanner("S19", "通知・オファー受信条件設定", "共通", "新着空き店舗、投票した物件の進捗、クーポンの受信条件を設定します。")}
+      <section class="screen-view s19-view" id="s19-section" data-screen="S19">
+        <div class="s19-shell">
+          <nav class="s19-breadcrumb" aria-label="パンくずリスト">
+            <ol>
+              <li><a href="${escapeHtml(homeHref)}">ホーム</a></li>
+              <li><a href="${escapeHtml(notifHref)}">お知らせ</a></li>
+              <li><a href="${escapeHtml(selfHref)}" aria-current="page">通知の設定</a></li>
+            </ol>
+          </nav>
 
-        <div class="form-stepper-box">
-          <h3 style="font-size:1rem; font-weight:800; margin-bottom:1rem;">通知受信チャネル</h3>
-          <div style="display:flex; flex-direction:column; gap:0.75rem; margin-bottom:1.5rem;">
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
-              <input type="checkbox" checked> メール通知を受信する
-            </label>
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
-              <input type="checkbox" checked> LINE連携・プッシュ通知を受信する
-            </label>
-            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
-              <input type="checkbox"> SMSによる重要なお知らせを受信する
-            </label>
-          </div>
+          <header class="s19-page-head">
+            <h1 class="s19-page-title">通知の設定</h1>
+            <a href="${escapeHtml(notifHref)}" class="s19-back-link">‹ お知らせへ戻る</a>
+          </header>
 
-          <h3 style="font-size:1rem; font-weight:800; margin-bottom:1rem;">希望物件アラート条件</h3>
-          <div class="form-group" style="margin-bottom:1rem;">
-            <label for="field-52">通知希望エリア</label>
-            <select id="field-52" class="form-select">
-              <option>オリオン通り・江野町周辺のみ</option>
-              <option selected>宇都宮市中心市街地 全域</option>
-            </select>
-          </div>
-          <button type="button" class="btn-primary" style="width:100%;" onclick="MachirikuApp.showToast('通知設定を保存しました')">
-            設定を保存する
-          </button>
+          <form id="s19-settings-form" class="s19-settings-card" novalidate>
+            <section class="s19-settings-section" aria-labelledby="s19-sec-channel">
+              <h2 class="s19-section-title has-lead" id="s19-sec-channel">通知の受け取り方法</h2>
+              <p class="s19-section-lead">ONにした方法で、開店の動き・クーポン・新着物件のお知らせをお届けします。</p>
+              <ul class="s19-toggle-list">
+                <li>
+                  <label class="s19-toggle-row" for="s19-ch-email">
+                    <span class="s19-toggle-copy">
+                      <span class="s19-toggle-label">メール通知</span>
+                      <span class="s19-toggle-sub">登録メールアドレスへ受け取る</span>
+                    </span>
+                    <span class="s19-switch-wrap">
+                      <input type="checkbox" role="switch" class="s19-switch-input" id="s19-ch-email" name="email"${saved.email ? ' checked' : ''}>
+                      <span class="s19-switch-track" aria-hidden="true"><span class="s19-switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </li>
+                <li>
+                  <label class="s19-toggle-row" for="s19-ch-line">
+                    <span class="s19-toggle-copy">
+                      <span class="s19-toggle-label">LINE連携・プッシュ通知</span>
+                      <span class="s19-toggle-sub">スマートフォンへリアルタイムに受け取る</span>
+                    </span>
+                    <span class="s19-switch-wrap">
+                      <input type="checkbox" role="switch" class="s19-switch-input" id="s19-ch-line" name="line"${saved.line ? ' checked' : ''}>
+                      <span class="s19-switch-track" aria-hidden="true"><span class="s19-switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </li>
+                <li>
+                  <label class="s19-toggle-row" for="s19-ch-sms">
+                    <span class="s19-toggle-copy">
+                      <span class="s19-toggle-label">SMS通知</span>
+                      <span class="s19-toggle-sub">緊急の変更など重要なお知らせのみ受け取る</span>
+                    </span>
+                    <span class="s19-switch-wrap">
+                      <input type="checkbox" role="switch" class="s19-switch-input" id="s19-ch-sms" name="sms"${saved.sms ? ' checked' : ''}>
+                      <span class="s19-switch-track" aria-hidden="true"><span class="s19-switch-thumb"></span></span>
+                    </span>
+                  </label>
+                </li>
+              </ul>
+              <p class="s19-section-note">※サイト内「お知らせ」画面への通知は常に表示されます。</p>
+            </section>
+
+            <section class="s19-settings-section" aria-labelledby="s19-sec-area">
+              <h2 class="s19-section-title" id="s19-sec-area">気になるエリアの新着通知</h2>
+              <label class="s19-field-label" for="s19-area-select">対象エリア</label>
+              <select id="s19-area-select" name="area" class="s19-select-box">
+                ${S19_AREA_OPTIONS.map(opt => `<option value="${escapeHtml(opt.value)}"${saved.area === opt.value ? ' selected' : ''}>${escapeHtml(opt.label)}</option>`).join('')}
+              </select>
+              <p class="s19-section-note">選んだエリアに新しい空き店舗や要望募集が追加されると、ONにした受け取り方法とお知らせ画面へ届きます。</p>
+            </section>
+
+            <div class="s19-card-footer">
+              <span class="s19-save-status" id="s19-save-status" role="status" aria-live="polite">保存済み</span>
+              <button type="submit" class="s19-btn-save" id="s19-btn-save" disabled>設定を保存する</button>
+            </div>
+          </form>
+
+          <div class="s19-snackbar" id="s19-snackbar" popover="manual" role="status" aria-live="polite" aria-atomic="true"></div>
+          <div class="visually-hidden" id="s19-live-announcer" aria-live="polite" aria-atomic="true"></div>
         </div>
       </section>
     `;
+  }
+
+  function syncS19(resetFromStore = true) {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s19-section');
+    if (!section) return;
+
+    const chEmail = document.getElementById('s19-ch-email');
+    const chLine = document.getElementById('s19-ch-line');
+    const chSms = document.getElementById('s19-ch-sms');
+    const areaSelect = document.getElementById('s19-area-select');
+
+    if (resetFromStore || !s19SavedSnapshot) {
+      const saved = s19GetSavedSettings();
+      s19SavedSnapshot = {
+        email: Boolean(saved.email),
+        line: Boolean(saved.line),
+        sms: Boolean(saved.sms),
+        area: saved.area || 'central-all'
+      };
+      if (chEmail) chEmail.checked = s19SavedSnapshot.email;
+      if (chLine) chLine.checked = s19SavedSnapshot.line;
+      if (chSms) chSms.checked = s19SavedSnapshot.sms;
+      if (areaSelect) areaSelect.value = s19SavedSnapshot.area;
+    }
+
+    const current = s19ReadFormValues();
+    const dirty = (
+      current.email !== s19SavedSnapshot.email ||
+      current.line !== s19SavedSnapshot.line ||
+      current.sms !== s19SavedSnapshot.sms ||
+      current.area !== s19SavedSnapshot.area
+    );
+
+    const btnSave = document.getElementById('s19-btn-save');
+    const saveStatus = document.getElementById('s19-save-status');
+    if (btnSave) btnSave.disabled = !dirty;
+    if (saveStatus) {
+      saveStatus.textContent = dirty ? '未保存の変更があります' : '保存済み';
+      saveStatus.classList.toggle('is-dirty', dirty);
+    }
+  }
+
+  function initS19() {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s19-section');
+    if (!section) return;
+
+    if (section.dataset.s19Bound !== 'true') {
+      section.dataset.s19Bound = 'true';
+
+      ['s19-ch-email', 's19-ch-line', 's19-ch-sms', 's19-area-select'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.addEventListener('change', () => syncS19(false));
+        }
+      });
+
+      const form = document.getElementById('s19-settings-form');
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const current = s19ReadFormValues();
+          if (
+            s19SavedSnapshot &&
+            current.email === s19SavedSnapshot.email &&
+            current.line === s19SavedSnapshot.line &&
+            current.sms === s19SavedSnapshot.sms &&
+            current.area === s19SavedSnapshot.area
+          ) {
+            return;
+          }
+          if (typeof store.saveNotificationSettings === 'function') {
+            const res = store.saveNotificationSettings(current);
+            if (res && res.success) {
+              s19SavedSnapshot = {
+                email: res.settings.email,
+                line: res.settings.line,
+                sms: res.settings.sms,
+                area: res.settings.area
+              };
+            }
+          } else {
+            s19SavedSnapshot = { ...current };
+          }
+          syncS19(false);
+          s19ShowSnackbar('通知設定を保存しました');
+        });
+      }
+
+      const snackbar = document.getElementById('s19-snackbar');
+      if (snackbar) {
+        snackbar.addEventListener('mouseenter', () => {
+          s19SnackbarPaused = true;
+          s19ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('mouseleave', () => {
+          s19SnackbarPaused = false;
+          if (!snackbar.contains(document.activeElement)) {
+            s19ScheduleSnackbarHide();
+          }
+        });
+        snackbar.addEventListener('focusin', () => {
+          s19SnackbarPaused = true;
+          s19ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('focusout', (ev) => {
+          if (!snackbar.contains(ev.relatedTarget)) {
+            s19SnackbarPaused = false;
+            s19ScheduleSnackbarHide();
+          }
+        });
+      }
+    }
+
+    syncS19(true);
+  }
+
+  function destroyS19() {
+    s19HideSnackbar();
+    s19SavedSnapshot = null;
   }
 
   // =========================================================================
@@ -11416,7 +11689,7 @@ window.MachirikuScreens = (function() {
     renderEmptyState, resetSearch, handlePropertyImageError,
     renderS01, hydrateS02, renderS02, renderS03, renderS04, initS04, syncS04, destroyS04, renderS05, renderS06, initS06, syncS06, destroyS06, renderS07,
     renderS08, renderS09, renderS10, renderS11, renderS12, renderS13, renderS14,
-    renderS15, renderS16, renderS17, renderS18, renderS19, renderS20, renderS21,
+    renderS15, renderS16, renderS17, renderS18, renderS19, initS19, syncS19, destroyS19, renderS20, renderS21,
     renderS22, renderS23, renderS24, renderS25, renderS26, renderS27, renderS28,
     renderS29, renderS30, renderS31, renderS32, renderS33,
     handleS01Search,

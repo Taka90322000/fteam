@@ -8,6 +8,7 @@ import jp.machiriku.servlet.MemberSession;
 /** お知らせ（通知一覧）画面のビューパス定数と共通フォワード処理。 */
 public final class NotificationViews {
     public static final String LIST = "/WEB-INF/views/notification/list.jsp";
+    public static final String SETTINGS = "/WEB-INF/views/notification/settings.jsp";
 
     private NotificationViews() { }
 

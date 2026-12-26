@@ -27,7 +27,9 @@ public class NotificationActionsTest {
     private static List<RouteCase> allCases() {
         return List.of(
                 new RouteCase("/jp/machiriku/servlet/notification/NotificationList.action",
-                        new NotificationListAction(), NotificationViews.LIST)
+                        new NotificationListAction(), NotificationViews.LIST),
+                new RouteCase("/jp/machiriku/servlet/notification/NotificationSettings.action",
+                        new NotificationSettingsAction(), NotificationViews.SETTINGS)
         );
     }
 

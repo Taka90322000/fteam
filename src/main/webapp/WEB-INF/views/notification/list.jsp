@@ -7,7 +7,7 @@
   <jsp:param name="title" value="お知らせ | マチリク" />
   <jsp:param name="description" value="投票した物件の動きや、獲得したクーポンの案内をまとめて確認できます。" />
   <jsp:param name="pageScreenId" value="s06" />
-  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
 </jsp:include>
 
     <section class="screen-view s06-view" id="s06-section" data-screen="S06">
@@ -27,7 +27,7 @@
             </div>
             <p class="s06-page-sub">投票した物件の動きや、獲得したクーポンの案内をまとめて確認できます。</p>
           </div>
-          <a class="s06-settings-link" href="${pageContext.request.contextPath}/index.jsp#s19">
+          <a class="s06-settings-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationSettings.action">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -87,5 +87,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s06" />
-  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
 </jsp:include>

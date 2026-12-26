@@ -1,12 +1,13 @@
 /**
- * マチリク (Machiriku) - お知らせ / 通知一覧 (S06) コントローラー
+ * マチリク (Machiriku) - お知らせ / 通知一覧 (S06)・通知の設定 (S19) コントローラー
  *
  * 将来のバックエンド(Java/DB)連携時は、本ファイル先頭の NotifyRepository のみを
  * API呼び出しに差し替えることで、画面ロジックを変更せず移行できる構成とする。
  */
 window.MachirikuNotifyPages = (function () {
   const NOTIFY_ROUTES = {
-    s06: "/jp/machiriku/servlet/notification/NotificationList.action"
+    s06: "/jp/machiriku/servlet/notification/NotificationList.action",
+    s19: "/jp/machiriku/servlet/notification/NotificationSettings.action"
   };
 
   // =========================================================================
@@ -46,6 +47,14 @@ window.MachirikuNotifyPages = (function () {
     },
     restoreNotificationsUnread(ids) {
       return this.getStore()?.restoreNotificationsUnread?.(ids) || 0;
+    },
+    getNotificationSettings() {
+      return this.getStore()?.getNotificationSettings?.()
+        || { email: true, line: true, sms: false, area: "central-all", updatedAt: null };
+    },
+    saveNotificationSettings(nextSettings) {
+      return this.getStore()?.saveNotificationSettings?.(nextSettings)
+        || { success: false, settings: nextSettings };
     },
     getStorageKey() {
       return this.getStore()?.getStorageKey?.() || "";
@@ -102,6 +111,7 @@ window.MachirikuNotifyPages = (function () {
     const id = String(screenId || "s01").toLowerCase();
     if (id === "s16") return `${base}/jp/machiriku/servlet/auth/Login.action`;
     if (id === "s06") return `${base}${NOTIFY_ROUTES.s06}${qs ? `?${qs}` : ""}`;
+    if (id === "s19") return `${base}${NOTIFY_ROUTES.s19}${qs ? `?${qs}` : ""}`;
     return `${base}/index.jsp#${id}${qs ? `?${qs}` : ""}`;
   }
 
@@ -412,9 +422,9 @@ window.MachirikuNotifyPages = (function () {
   }
 
   // =========================================================================
-  // 描画同期・イベントバインド・クリーンアップ
+  // 描画同期・イベントバインド・クリーンアップ (S06 / S19)
   // =========================================================================
-  function sync() {
+  function syncS06() {
     if (skipNextSync || typeof document === "undefined") return;
     const section = document.getElementById("s06-section");
     if (!section) return;
@@ -472,8 +482,8 @@ window.MachirikuNotifyPages = (function () {
     }
   }
 
-  function hydrate(screenId, params = {}) {
-    if (!supports(screenId) || typeof document === "undefined") return;
+  function hydrateS06(params = {}) {
+    if (typeof document === "undefined") return;
     const section = document.getElementById("s06-section");
     if (!section) return;
 
@@ -589,18 +599,227 @@ window.MachirikuNotifyPages = (function () {
       }
     }
 
-    sync();
+    syncS06();
+  }
+
+  // S19: 通知の設定
+  let s19SavedSnapshot = null;
+  let s19SnackbarTimer = 0;
+  let s19SnackbarPaused = false;
+
+  function announceS19(message) {
+    if (typeof document === "undefined") return;
+    const announcer = document.getElementById("s19-live-announcer");
+    if (announcer) {
+      announcer.textContent = "";
+      setTimeout(() => {
+        announcer.textContent = message;
+      }, 30);
+    }
+  }
+
+  function clearS19SnackbarTimer() {
+    if (s19SnackbarTimer) {
+      clearTimeout(s19SnackbarTimer);
+      s19SnackbarTimer = 0;
+    }
+  }
+
+  function hideS19Snackbar() {
+    clearS19SnackbarTimer();
+    if (typeof document === "undefined") return;
+    const snackbar = document.getElementById("s19-snackbar");
+    if (!snackbar) return;
+    if (supportsPopover() && typeof snackbar.hidePopover === "function") {
+      try {
+        if (snackbar.matches(":popover-open")) {
+          snackbar.hidePopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.remove("is-visible");
+  }
+
+  function scheduleS19SnackbarHide() {
+    clearS19SnackbarTimer();
+    if (s19SnackbarPaused) return;
+    s19SnackbarTimer = setTimeout(() => {
+      const snackbar = typeof document !== "undefined" ? document.getElementById("s19-snackbar") : null;
+      if (snackbar && snackbar.contains(document.activeElement)) return;
+      hideS19Snackbar();
+    }, 3200);
+  }
+
+  function showS19Snackbar(message) {
+    if (typeof document === "undefined") return;
+    const snackbar = document.getElementById("s19-snackbar");
+    if (!snackbar) return;
+    snackbar.textContent = message;
+    if (supportsPopover() && typeof snackbar.showPopover === "function") {
+      try {
+        if (!snackbar.matches(":popover-open")) {
+          snackbar.showPopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.add("is-visible");
+    announceS19(message);
+    s19SnackbarPaused = false;
+    scheduleS19SnackbarHide();
+  }
+
+  function readS19FormValues() {
+    return {
+      email: Boolean(document.getElementById("s19-ch-email")?.checked),
+      line: Boolean(document.getElementById("s19-ch-line")?.checked),
+      sms: Boolean(document.getElementById("s19-ch-sms")?.checked),
+      area: document.getElementById("s19-area-select")?.value || "central-all"
+    };
+  }
+
+  function syncS19(resetFromStore = true) {
+    if (typeof document === "undefined") return;
+    const section = document.getElementById("s19-section");
+    if (!section) return;
+
+    const chEmail = document.getElementById("s19-ch-email");
+    const chLine = document.getElementById("s19-ch-line");
+    const chSms = document.getElementById("s19-ch-sms");
+    const areaSelect = document.getElementById("s19-area-select");
+
+    if (resetFromStore || !s19SavedSnapshot) {
+      const saved = NotifyRepository.getNotificationSettings();
+      s19SavedSnapshot = {
+        email: Boolean(saved.email),
+        line: Boolean(saved.line),
+        sms: Boolean(saved.sms),
+        area: saved.area || "central-all"
+      };
+      if (chEmail) chEmail.checked = s19SavedSnapshot.email;
+      if (chLine) chLine.checked = s19SavedSnapshot.line;
+      if (chSms) chSms.checked = s19SavedSnapshot.sms;
+      if (areaSelect) areaSelect.value = s19SavedSnapshot.area;
+    }
+
+    const current = readS19FormValues();
+    const dirty = (
+      current.email !== s19SavedSnapshot.email ||
+      current.line !== s19SavedSnapshot.line ||
+      current.sms !== s19SavedSnapshot.sms ||
+      current.area !== s19SavedSnapshot.area
+    );
+
+    const btnSave = document.getElementById("s19-btn-save");
+    const saveStatus = document.getElementById("s19-save-status");
+    if (btnSave) btnSave.disabled = !dirty;
+    if (saveStatus) {
+      saveStatus.textContent = dirty ? "未保存の変更があります" : "保存済み";
+      saveStatus.classList.toggle("is-dirty", dirty);
+    }
+  }
+
+  function hydrateS19() {
+    if (typeof document === "undefined") return;
+    const section = document.getElementById("s19-section");
+    if (!section) return;
+
+    if (section.dataset.s19Bound !== "true") {
+      section.dataset.s19Bound = "true";
+
+      ["s19-ch-email", "s19-ch-line", "s19-ch-sms", "s19-area-select"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.addEventListener("change", () => syncS19(false));
+        }
+      });
+
+      const form = document.getElementById("s19-settings-form");
+      if (form) {
+        form.addEventListener("submit", e => {
+          e.preventDefault();
+          const current = readS19FormValues();
+          if (
+            s19SavedSnapshot &&
+            current.email === s19SavedSnapshot.email &&
+            current.line === s19SavedSnapshot.line &&
+            current.sms === s19SavedSnapshot.sms &&
+            current.area === s19SavedSnapshot.area
+          ) {
+            return;
+          }
+          const res = NotifyRepository.saveNotificationSettings(current);
+          if (res && res.success && res.settings) {
+            s19SavedSnapshot = {
+              email: Boolean(res.settings.email),
+              line: Boolean(res.settings.line),
+              sms: Boolean(res.settings.sms),
+              area: res.settings.area || "central-all"
+            };
+          } else {
+            s19SavedSnapshot = { ...current };
+          }
+          syncS19(false);
+          showS19Snackbar("通知設定を保存しました");
+        });
+      }
+
+      const snackbar = document.getElementById("s19-snackbar");
+      if (snackbar) {
+        snackbar.addEventListener("mouseenter", () => {
+          s19SnackbarPaused = true;
+          clearS19SnackbarTimer();
+        });
+        snackbar.addEventListener("mouseleave", () => {
+          s19SnackbarPaused = false;
+          if (!snackbar.contains(document.activeElement)) {
+            scheduleS19SnackbarHide();
+          }
+        });
+        snackbar.addEventListener("focusin", () => {
+          s19SnackbarPaused = true;
+          clearS19SnackbarTimer();
+        });
+        snackbar.addEventListener("focusout", ev => {
+          if (!snackbar.contains(ev.relatedTarget)) {
+            s19SnackbarPaused = false;
+            scheduleS19SnackbarHide();
+          }
+        });
+      }
+    }
+
+    syncS19(true);
+  }
+
+  function destroyS19() {
+    hideS19Snackbar();
+    s19SavedSnapshot = null;
+  }
+
+  function hydrate(screenId, params = {}) {
+    const id = String(screenId || "").toLowerCase();
+    if (id === "s06") return hydrateS06(params);
+    if (id === "s19") return hydrateS19();
+  }
+
+  function sync() {
+    if (typeof document === "undefined") return;
+    if (document.getElementById("s06-section")) syncS06();
+    if (document.getElementById("s19-section")) syncS19(true);
   }
 
   function destroy() {
     hideSnackbar(true);
     skipNextSync = false;
+    destroyS19();
   }
 
   return {
     supports,
     hydrate,
     sync,
+    syncS06,
+    syncS19,
     destroy
   };
 })();

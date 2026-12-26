@@ -50,6 +50,7 @@ window.MachirikuStore = (function() {
       tenancies: JSON.parse(JSON.stringify(data.INITIAL_TENANCIES || [])),
       openingPlans: JSON.parse(JSON.stringify(data.INITIAL_OPENING_PLANS || [])),
       notifications: [],
+      userNotificationSettings: {},
       adminReports: [],
       filters: {
         keyword: "",
@@ -208,10 +209,14 @@ window.MachirikuStore = (function() {
         }
       }
       const normalizedNotifications = saved.notifications.map(n => normalizeNotificationRecord(n));
+      const userNotificationSettings = (saved.userNotificationSettings && typeof saved.userNotificationSettings === "object" && !Array.isArray(saved.userNotificationSettings))
+        ? { ...saved.userNotificationSettings }
+        : {};
       return {
         ...initial,
         ...saved,
         notifications: normalizedNotifications,
+        userNotificationSettings,
         userAnsweredSurveys,
         userReceivedCoupons,
         userFollowedProps,
@@ -2706,6 +2711,60 @@ window.MachirikuStore = (function() {
     return state.currentUser;
   }
 
+  const NOTIFICATION_AREA_VALUES = ["central-all", "orion", "odori", "tobu", "kamagawa"];
+  const DEFAULT_NOTIFICATION_SETTINGS = {
+    email: true,
+    line: true,
+    sms: false,
+    area: "central-all",
+    updatedAt: null
+  };
+
+  function getActiveNotificationSettingsAccountId() {
+    const user = state.currentUser;
+    if (user && user.isLoggedIn && user.userId != null && user.userId !== "") {
+      return `user-${user.userId}`;
+    }
+    return `role-${String(state.currentRole || "resident").toLowerCase()}`;
+  }
+
+  function normalizeNotificationSettings(raw) {
+    const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    const area = typeof src.area === "string" && NOTIFICATION_AREA_VALUES.includes(src.area)
+      ? src.area
+      : DEFAULT_NOTIFICATION_SETTINGS.area;
+    return {
+      email: typeof src.email === "boolean" ? src.email : DEFAULT_NOTIFICATION_SETTINGS.email,
+      line: typeof src.line === "boolean" ? src.line : DEFAULT_NOTIFICATION_SETTINGS.line,
+      sms: typeof src.sms === "boolean" ? src.sms : DEFAULT_NOTIFICATION_SETTINGS.sms,
+      area,
+      updatedAt: typeof src.updatedAt === "string" && src.updatedAt ? src.updatedAt : null
+    };
+  }
+
+  function getNotificationSettings() {
+    if (!state.userNotificationSettings || typeof state.userNotificationSettings !== "object" || Array.isArray(state.userNotificationSettings)) {
+      state.userNotificationSettings = {};
+    }
+    const accountId = getActiveNotificationSettingsAccountId();
+    return normalizeNotificationSettings(state.userNotificationSettings[accountId]);
+  }
+
+  function saveNotificationSettings(nextSettings = {}) {
+    if (!state.userNotificationSettings || typeof state.userNotificationSettings !== "object" || Array.isArray(state.userNotificationSettings)) {
+      state.userNotificationSettings = {};
+    }
+    const accountId = getActiveNotificationSettingsAccountId();
+    const normalized = normalizeNotificationSettings({
+      ...getNotificationSettings(),
+      ...(nextSettings && typeof nextSettings === "object" ? nextSettings : {}),
+      updatedAt: new Date().toISOString()
+    });
+    state.userNotificationSettings[accountId] = normalized;
+    notify("notification_settings", { accountId, settings: normalized });
+    return { success: true, settings: { ...normalized } };
+  }
+
   return {
     getState: () => state,
     isPersistenceAvailable: () => persistenceAvailable,
@@ -2775,6 +2834,8 @@ window.MachirikuStore = (function() {
     markNotificationRead,
     toggleNotificationRead,
     markAllNotificationsRead,
-    restoreNotificationsUnread
+    restoreNotificationsUnread,
+    getNotificationSettings,
+    saveNotificationSettings
   };
 })();

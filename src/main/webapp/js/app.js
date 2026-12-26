@@ -62,6 +62,16 @@ window.MachirikuApp = (function() {
           return;
         }
       }
+      if (change.type === 'notification_settings' && currentScreenId === 's19') {
+        if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.supports === 'function' && window.MachirikuNotifyPages.supports(getFixedScreen())) {
+          window.MachirikuNotifyPages.sync();
+          return;
+        }
+        if (typeof screens.syncS19 === 'function') {
+          screens.syncS19(true);
+          return;
+        }
+      }
       if (change.type === 'coupon_create' && currentScreenId === 's29') {
         return;
       }
@@ -223,6 +233,7 @@ window.MachirikuApp = (function() {
     s13: '/matching/offer.jsp',
     s14: '/matching/contract.jsp',
     s15: '/matching/opening-plan.jsp',
+    s19: '/jp/machiriku/servlet/notification/NotificationSettings.action',
     s22: '/jp/machiriku/servlet/survey/SurveyManage.action',
     b04: '/jp/machiriku/servlet/survey/SurveyManage.action',
     s23: '/jp/machiriku/servlet/survey/SurveyAdd.action',
@@ -454,6 +465,14 @@ window.MachirikuApp = (function() {
         screens.destroyS06();
       }
     }
+    if (renderedScreenId === 's19' && currentScreenId !== 's19') {
+      if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.destroy === 'function') {
+        window.MachirikuNotifyPages.destroy();
+      }
+      if (typeof screens.destroyS19 === 'function') {
+        screens.destroyS19();
+      }
+    }
     const fixedScreen = getFixedScreen();
     const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.slice(1) : '';
     if (renderedScreenId !== null && rawHash === 'main-app-container') {
@@ -638,6 +657,14 @@ window.MachirikuApp = (function() {
         screens.destroyS06();
       }
     }
+    if (renderedScreenId === 's19' && currentScreenId !== 's19') {
+      if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.destroy === 'function') {
+        window.MachirikuNotifyPages.destroy();
+      }
+      if (typeof screens.destroyS19 === 'function') {
+        screens.destroyS19();
+      }
+    }
     const fixedScreen = getFixedScreen();
     if (fixedScreen && isUserAuthenticated()) {
       const fixedAuthCheck = checkRouteAuthorization(fixedScreen);
@@ -788,6 +815,10 @@ window.MachirikuApp = (function() {
       if (typeof screens.initS18BizAreaMap === 'function') {
         screens.initS18BizAreaMap();
       }
+    } else if (currentScreenId === "s19") {
+      if (typeof screens.initS19 === 'function') {
+        screens.initS19();
+      }
     } else if (currentScreenId === "s25") {
       initS25Qr();
     } else if (currentScreenId === "s28") {
@@ -832,6 +863,7 @@ window.MachirikuApp = (function() {
     s13: '事業主への出店オファー | マチリク',
     s14: '契約成立・物件引渡し記録 | マチリク',
     s15: '出店計画の作成・公開 | マチリク',
+    s19: '通知の設定 | マチリク',
     s22: '来店アンケート管理 | マチリク',
     b04: '来店アンケート管理 | マチリク',
     s23: '来店アンケート作成・編集 | マチリク',
