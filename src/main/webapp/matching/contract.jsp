@@ -3,7 +3,7 @@
   <jsp:param name="title" value="契約成立・物件引渡し記録 | マチリク" />
   <jsp:param name="description" value="当事者間で成立した賃貸借契約の記録と、オーナー・事業主双方による物件引渡し確認を行います。" />
   <jsp:param name="pageScreenId" value="s14" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>
 
     <section id="s14-section" class="screen-view s14-view" data-screen="S14">
@@ -220,5 +220,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s14" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>

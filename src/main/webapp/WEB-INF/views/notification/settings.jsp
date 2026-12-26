@@ -3,7 +3,7 @@
   <jsp:param name="title" value="通知の設定 | マチリク" />
   <jsp:param name="description" value="通知の受け取り方法や気になるエリアの新着通知を設定できます。" />
   <jsp:param name="pageScreenId" value="s19" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>
 
     <section class="screen-view s19-view" id="s19-section" data-screen="S19">
@@ -92,5 +92,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s19" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>

@@ -43,7 +43,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261226_notify_s19_mvc_v1";
+    assetVersion = "20261226_support_s21_mvc_v1";
   }
   boolean enableHashRedirect = "true".equalsIgnoreCase(request.getParameter("enableHashRedirect"));
 
@@ -87,7 +87,7 @@
       </div>
       <nav class="footer-links" aria-label="関連メニュー">
         <a href="${pageContext.request.contextPath}/index.jsp#s01">空き店舗を探す</a>
-        <a href="${pageContext.request.contextPath}/index.jsp#s21">開店の相談</a>
+        <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/support/SupportService.action">開店の相談</a>
         <% if (currentUser == null && !isDemoSession) { %>
         <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Login.action">ログイン</a>
         <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Register.action">新規会員登録</a>
@@ -145,6 +145,7 @@
   <script defer src="${pageContext.request.contextPath}/js/coupon-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/follow-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/notify-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
+  <script defer src="${pageContext.request.contextPath}/js/support-pages.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script defer src="${pageContext.request.contextPath}/js/app.js?v=<%= Html.escape(assetVersion) %>"></script>
   <script>
     window.__MACHIRIKU_CONTEXT_PATH__ = "${pageContext.request.contextPath}";
@@ -250,6 +251,7 @@
         '#s14': '/matching/contract.jsp',
         '#s15': '/matching/opening-plan.jsp',
         '#s19': '/jp/machiriku/servlet/notification/NotificationSettings.action',
+        '#s21': '/jp/machiriku/servlet/support/SupportService.action',
         '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
         '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
         '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',

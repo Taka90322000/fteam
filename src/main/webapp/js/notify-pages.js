@@ -112,6 +112,7 @@ window.MachirikuNotifyPages = (function () {
     if (id === "s16") return `${base}/jp/machiriku/servlet/auth/Login.action`;
     if (id === "s06") return `${base}${NOTIFY_ROUTES.s06}${qs ? `?${qs}` : ""}`;
     if (id === "s19") return `${base}${NOTIFY_ROUTES.s19}${qs ? `?${qs}` : ""}`;
+    if (id === "s21") return `${base}/jp/machiriku/servlet/support/SupportService.action${qs ? `?${qs}` : ""}`;
     return `${base}/index.jsp#${id}${qs ? `?${qs}` : ""}`;
   }
 

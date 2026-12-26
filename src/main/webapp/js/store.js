@@ -51,6 +51,7 @@ window.MachirikuStore = (function() {
       openingPlans: JSON.parse(JSON.stringify(data.INITIAL_OPENING_PLANS || [])),
       notifications: [],
       userNotificationSettings: {},
+      supportConsultations: [],
       adminReports: [],
       filters: {
         keyword: "",
@@ -163,6 +164,7 @@ window.MachirikuStore = (function() {
       if (!Array.isArray(saved.offers)) saved.offers = [];
       if (!Array.isArray(saved.tenancies)) saved.tenancies = [];
       if (!Array.isArray(saved.openingPlans)) saved.openingPlans = [];
+      if (!Array.isArray(saved.supportConsultations)) saved.supportConsultations = [];
       if (saved.surveys.length === 0 && initial.surveys.length > 0) {
         saved.surveys = JSON.parse(JSON.stringify(initial.surveys));
       } else {
@@ -2765,6 +2767,61 @@ window.MachirikuStore = (function() {
     return { success: true, settings: { ...normalized } };
   }
 
+  const SUPPORT_CONSULTATION_TOPICS = [
+    "店舗内装設計・リノベーション",
+    "厨房機器・什器リース",
+    "宇都宮市中心市街地創業補助金",
+    "内装・設備・補助金のまとめて相談"
+  ];
+
+  function getSupportConsultations() {
+    return Array.isArray(state.supportConsultations)
+      ? state.supportConsultations.map(item => ({ ...item }))
+      : [];
+  }
+
+  function submitSupportConsultation(payload = {}) {
+    if (!Array.isArray(state.supportConsultations)) {
+      state.supportConsultations = [];
+    }
+    const rawTopic = typeof payload.topic === "string" ? payload.topic.trim() : "";
+    const topic = SUPPORT_CONSULTATION_TOPICS.includes(rawTopic)
+      ? rawTopic
+      : SUPPORT_CONSULTATION_TOPICS[0];
+    const propertyTitle = String(payload.propertyTitle ?? "").trim().slice(0, 120);
+    const note = String(payload.note ?? "").trim().slice(0, 1000);
+    const record = {
+      id: `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serviceKind: "OPENING_SUPPORT",
+      orderStatus: "REQUESTED",
+      topic,
+      propertyTitle,
+      note,
+      requesterRole: state.currentRole || "business",
+      requesterName: state.currentUser?.displayName || state.currentUser?.name || "",
+      createdAt: new Date().toISOString()
+    };
+    state.supportConsultations.unshift(record);
+
+    const bodyParts = [];
+    if (propertyTitle) bodyParts.push(`検討中の物件：${propertyTitle}`);
+    if (note) {
+      const shortNote = note.length > 80 ? `${note.slice(0, 80)}…` : note;
+      bodyParts.push(`相談内容：${shortNote}`);
+    }
+    bodyParts.push("担当者より順次ご連絡いたします。");
+    pushNotification({
+      type: "system",
+      title: `「${topic}」の相談申し込みを受け付けました`,
+      body: bodyParts.join(" / "),
+      linkScreen: "s21",
+      targetId: record.id
+    });
+
+    notify("support_consultation", { consultation: record });
+    return { success: true, consultation: { ...record } };
+  }
+
   return {
     getState: () => state,
     isPersistenceAvailable: () => persistenceAvailable,
@@ -2836,6 +2893,8 @@ window.MachirikuStore = (function() {
     markAllNotificationsRead,
     restoreNotificationsUnread,
     getNotificationSettings,
-    saveNotificationSettings
+    saveNotificationSettings,
+    getSupportConsultations,
+    submitSupportConsultation
   };
 })();

@@ -18,7 +18,7 @@ window.MachirikuScreens = (function() {
     S15: ["開店予定を知らせる", "店名や開店予定日を、地域の人に公開します。"],
     S16: ["ログイン", ""], S17: ["会員登録", ""], S18: [null, null], S19: ["通知の設定", ""],
     S20: ["画面一覧・仕様対応表", "画面設計を確認するための一覧です。"],
-    S21: ["開店の相談", "内装、設備、資金について相談できます。"],
+    S21: ["開店の相談", "宇都宮市中心市街地での出店に向けて、内装・設備・補助金の専門サポートを利用できます。"],
     S22: ["来店アンケート", ""], S23: ["アンケートをつくる", ""],
     S24: ["公開前の確認", "回答画面の内容を確認してください。"],
     S25: ["店内に掲示するQRコード", "印刷して、テーブルやレジ横に置いてください。"],
@@ -105,6 +105,7 @@ window.MachirikuScreens = (function() {
     '#s14': '/matching/contract.jsp',
     '#s15': '/matching/opening-plan.jsp',
     '#s19': '/jp/machiriku/servlet/notification/NotificationSettings.action',
+    '#s21': '/jp/machiriku/servlet/support/SupportService.action',
     '#s22': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#b04': '/jp/machiriku/servlet/survey/SurveyManage.action',
     '#s23': '/jp/machiriku/servlet/survey/SurveyAdd.action',
@@ -6628,40 +6629,439 @@ window.MachirikuScreens = (function() {
   }
 
   // =========================================================================
-  // S21: 開店支援サービス (出店事業主)
+  // S21: 開店支援サービス・開店の相談 (出店事業主)
   // =========================================================================
+  const S21_CONSULT_TOPICS = [
+    "店舗内装設計・リノベーション",
+    "厨房機器・什器リース",
+    "宇都宮市中心市街地創業補助金",
+    "内装・設備・補助金のまとめて相談"
+  ];
+  let s21SnackbarTimer = null;
+  let s21SnackbarPaused = false;
+  let s21ReturnFocusEl = null;
+  let s21SwitchingDialogs = false;
+
+  function s21ClearSnackbarTimer() {
+    if (s21SnackbarTimer) {
+      clearTimeout(s21SnackbarTimer);
+      s21SnackbarTimer = null;
+    }
+  }
+
+  function s21HideSnackbar() {
+    s21ClearSnackbarTimer();
+    const snackbar = document.getElementById('s21-snackbar');
+    if (!snackbar) return;
+    snackbar.classList.remove('is-visible');
+    if (typeof snackbar.hidePopover === 'function') {
+      try {
+        if (snackbar.matches(':popover-open')) snackbar.hidePopover();
+      } catch (_) {}
+    }
+  }
+
+  function s21ScheduleSnackbarHide() {
+    s21ClearSnackbarTimer();
+    if (s21SnackbarPaused) return;
+    s21SnackbarTimer = setTimeout(() => {
+      s21HideSnackbar();
+    }, 3400);
+  }
+
+  function s21ShowSnackbar(message) {
+    const snackbar = document.getElementById('s21-snackbar');
+    const announcer = document.getElementById('s21-live-announcer');
+    if (announcer) {
+      announcer.textContent = '';
+      setTimeout(() => {
+        const el = document.getElementById('s21-live-announcer');
+        if (el) el.textContent = String(message || '');
+      }, 20);
+    }
+    if (!snackbar) return;
+    snackbar.textContent = String(message || '');
+    snackbar.classList.add('is-visible');
+    if (typeof snackbar.showPopover === 'function') {
+      try {
+        if (!snackbar.matches(':popover-open')) snackbar.showPopover();
+      } catch (_) {}
+    }
+    s21SnackbarPaused = false;
+    s21ScheduleSnackbarHide();
+  }
+
+  function s21OpenDialog(dialog) {
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
+  }
+
+  function s21CloseDialog(dialog, reason = 'cancel') {
+    if (!dialog) return;
+    if (typeof dialog.close === 'function') {
+      if (dialog.open) dialog.close(reason);
+    } else if (dialog.hasAttribute('open')) {
+      dialog.removeAttribute('open');
+      if (!s21SwitchingDialogs && s21ReturnFocusEl && s21ReturnFocusEl.isConnected) {
+        try { s21ReturnFocusEl.focus(); } catch (_) {}
+        s21ReturnFocusEl = null;
+      }
+    }
+  }
+
+  function s21OpenConsult(topic, openerEl) {
+    const consultDialog = document.getElementById('s21-consult-dialog');
+    const catalogDialog = document.getElementById('s21-catalog-dialog');
+    const topicSelect = document.getElementById('s21-consult-topic');
+    if (!consultDialog) return;
+    if (topicSelect && topic && S21_CONSULT_TOPICS.includes(topic)) {
+      topicSelect.value = topic;
+    }
+    s21SwitchingDialogs = true;
+    if (catalogDialog && catalogDialog.open) {
+      s21CloseDialog(catalogDialog, 'switch');
+    }
+    s21SwitchingDialogs = false;
+    if (openerEl && typeof openerEl.focus === 'function') {
+      s21ReturnFocusEl = openerEl;
+    }
+    s21OpenDialog(consultDialog);
+  }
+
+  function s21OpenCatalog(openerEl) {
+    const catalogDialog = document.getElementById('s21-catalog-dialog');
+    if (!catalogDialog) return;
+    if (openerEl && typeof openerEl.focus === 'function') {
+      s21ReturnFocusEl = openerEl;
+    }
+    s21OpenDialog(catalogDialog);
+  }
+
+  function s21BindDialogBehavior(dialog) {
+    if (!dialog || dialog.dataset?.s21DialogBound === 'true') return;
+    if (dialog.dataset) dialog.dataset.s21DialogBound = 'true';
+    s04BindDialogLightDismiss(dialog);
+    dialog.addEventListener('close', () => {
+      if (s21SwitchingDialogs) return;
+      const target = s21ReturnFocusEl;
+      s21ReturnFocusEl = null;
+      if (target && target.isConnected && typeof target.focus === 'function') {
+        try { target.focus(); } catch (_) {}
+      }
+    });
+  }
+
   function renderS21() {
+    const homeHref = resolveScreenHref('#s01');
+    const selfHref = resolveScreenHref('#s21');
+    const propertyTitles = [];
+    const seenTitles = new Set();
+    (store.getProperties ? store.getProperties() : []).forEach((p) => {
+      const title = String(p?.title || '').trim();
+      if (title && !seenTitles.has(title)) {
+        seenTitles.add(title);
+        propertyTitles.push(title);
+      }
+    });
+
+    const closeIconSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+    const checkIconSvg = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+
     return `
-      <section class="screen-view s21-view" data-screen="S21">
-        ${renderHeaderBanner("S21", "開店支援サービス・提携サポート", "出店事業主", "内装施工、厨房機器リース、宇都宮市創業補助金申請など、スムーズな開店をサポートする専門サービス一覧です。")}
+      <section class="screen-view s21-view" id="s21-section" data-screen="S21">
+        <div class="s21-shell">
+          <nav class="s21-breadcrumb" aria-label="パンくずリスト">
+            <ol>
+              <li><a href="${escapeHtml(homeHref)}">ホーム</a></li>
+              <li class="s21-breadcrumb-sep" aria-hidden="true">›</li>
+              <li><a href="${escapeHtml(selfHref)}" aria-current="page">開店支援</a></li>
+            </ol>
+          </nav>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:1.25rem;">
-          <div class="detail-card">
-            <h3 style="font-size:1.1rem; font-weight:800; margin-bottom:0.5rem;">店舗内装設計・リノベーション</h3>
-            <p style="font-size:0.875rem; color:var(--text-sub); margin-bottom:1rem;">
-              宇都宮市内の商業店舗実績豊富な設計・工務店ネットワーク。概算見積もり無料。
-            </p>
-            <button type="button" class="btn-secondary" onclick="MachirikuApp.showToast('内装相談フォームを開きました')">相談を申し込む</button>
-          </div>
+          <header class="s21-page-head">
+            <h1 class="s21-page-title">開店の相談</h1>
+            <p class="s21-page-sub">宇都宮市中心市街地での出店に向けて、内装・設備・補助金の専門サポートを利用できます。</p>
+          </header>
 
-          <div class="detail-card">
-            <h3 style="font-size:1.1rem; font-weight:800; margin-bottom:0.5rem;">厨房機器・什器リース</h3>
-            <p style="font-size:0.875rem; color:var(--text-sub); margin-bottom:1rem;">
-              初期投資を抑える厨房機器サブスクリプション。製氷機、冷凍冷蔵庫、フライヤー完備。
-            </p>
-            <button type="button" class="btn-secondary" onclick="MachirikuApp.showToast('厨房カタログを開きました')">カタログを見る</button>
-          </div>
+          <section class="s21-support-grid" aria-label="開店支援メニュー">
+            <article class="s21-support-card">
+              <div class="s21-card-top-row">
+                <div class="s21-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M3 21h18"></path>
+                    <path d="M5 21V7l8-4v18"></path>
+                    <path d="M19 21V11l-6-4"></path>
+                    <path d="M9 9v.01"></path>
+                    <path d="M9 12v.01"></path>
+                    <path d="M9 15v.01"></path>
+                  </svg>
+                </div>
+                <span class="s21-cat-tag">内装・施工</span>
+              </div>
+              <h2 class="s21-card-title">店舗内装設計・リノベーション</h2>
+              <span class="s21-card-highlight">概算見積もり無料</span>
+              <p class="s21-card-desc">宇都宮市内の商業店舗実績が豊富な設計・工務店ネットワークをご紹介。物件の条件に合わせた改装プランをご提案します。</p>
+              <ul class="s21-card-points">
+                <li>${checkIconSvg}<span>現地確認・概算見積もりに対応</span></li>
+                <li>${checkIconSvg}<span>飲食・物販・サロン等の施工実績</span></li>
+              </ul>
+              <div class="s21-card-cta-wrap">
+                <button type="button" class="s21-btn-card s21-btn-card-outline" data-s21-consult="店舗内装設計・リノベーション">相談を申し込む</button>
+              </div>
+            </article>
 
-          <div class="detail-card">
-            <h3 style="font-size:1.1rem; font-weight:800; margin-bottom:0.5rem;">宇都宮市中心市街地創業補助金</h3>
-            <p style="font-size:0.875rem; color:var(--text-sub); margin-bottom:1rem;">
-              空き店舗活用で最大150万円の改装費補助。申請書類作成を専門税理士がサポート。
-            </p>
-            <button type="button" class="btn-primary" onclick="MachirikuApp.showToast('補助金の相談を申し込みました')">補助金について相談する</button>
-          </div>
+            <article class="s21-support-card">
+              <div class="s21-card-top-row">
+                <div class="s21-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <rect x="4" y="3" width="16" height="18" rx="2"></rect>
+                    <line x1="4" y1="10" x2="20" y2="10"></line>
+                    <line x1="8" y1="6.5" x2="8.01" y2="6.5"></line>
+                    <line x1="8" y1="14" x2="8" y2="17"></line>
+                  </svg>
+                </div>
+                <span class="s21-cat-tag">設備・リース</span>
+              </div>
+              <h2 class="s21-card-title">厨房機器・什器リース</h2>
+              <span class="s21-card-highlight">初期投資を抑えて導入</span>
+              <p class="s21-card-desc">製氷機・冷凍冷蔵庫・フライヤーなどの厨房機器を月額サブスクリプションで導入でき、開業時の資金負担を軽減します。</p>
+              <ul class="s21-card-points">
+                <li>${checkIconSvg}<span>製氷機・冷凍冷蔵庫・フライヤー完備</span></li>
+                <li>${checkIconSvg}<span>保守・交換サポート付きプランあり</span></li>
+              </ul>
+              <div class="s21-card-cta-wrap">
+                <button type="button" class="s21-btn-card s21-btn-card-outline" id="s21-btn-open-catalog">カタログを見る</button>
+              </div>
+            </article>
+
+            <article class="s21-support-card is-featured">
+              <div class="s21-card-top-row">
+                <div class="s21-card-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" focusable="false">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="9" y1="15" x2="15" y2="15"></line>
+                    <line x1="9" y1="11" x2="13" y2="11"></line>
+                  </svg>
+                </div>
+                <span class="s21-cat-tag">資金・補助金</span>
+              </div>
+              <h2 class="s21-card-title">宇都宮市中心市街地創業補助金</h2>
+              <span class="s21-card-highlight">最大150万円の改装費補助</span>
+              <p class="s21-card-desc">空き店舗活用を対象とした補助金の要件確認から申請書類の作成まで、専門の税理士が伴走してサポートします。</p>
+              <ul class="s21-card-points">
+                <li>${checkIconSvg}<span>補助対象要件の事前チェック</span></li>
+                <li>${checkIconSvg}<span>専門税理士による申請書類サポート</span></li>
+              </ul>
+              <div class="s21-card-cta-wrap">
+                <button type="button" class="s21-btn-card s21-btn-card-primary" data-s21-consult="宇都宮市中心市街地創業補助金">補助金について相談する</button>
+              </div>
+            </article>
+          </section>
+
+          <section class="s21-bundle-banner" aria-label="まとめて相談">
+            <div class="s21-bundle-copy">
+              <h2>どれから進めればよいか迷っている方へ</h2>
+              <p>内装・設備・補助金の組み合わせや進め方を、検討段階に合わせてまとめて相談できます（無料）。</p>
+            </div>
+            <button type="button" class="s21-btn-bundle" data-s21-consult="内装・設備・補助金のまとめて相談">まとめて相談する</button>
+          </section>
         </div>
+
+        <dialog class="s21-dialog" id="s21-consult-dialog" closedby="any" aria-labelledby="s21-consult-modal-title">
+          <div class="s21-modal-panel">
+            <div class="s21-modal-header">
+              <h3 id="s21-consult-modal-title">相談を申し込む</h3>
+              <button type="button" class="s21-modal-close-btn" data-s21-close-dialog="s21-consult-dialog" aria-label="閉じる">
+                ${closeIconSvg}
+              </button>
+            </div>
+            <div class="s21-modal-body">
+              <form id="s21-consult-form">
+                <div class="s21-form-group">
+                  <label class="s21-form-label" for="s21-consult-topic">相談メニュー</label>
+                  <select id="s21-consult-topic" name="topic" class="s21-form-control s21-select">
+                    ${S21_CONSULT_TOPICS.map(topic => `<option value="${escapeHtml(topic)}">${escapeHtml(topic)}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="s21-form-group">
+                  <label class="s21-form-label" for="s21-consult-property">検討中の物件（任意）</label>
+                  <input type="text" id="s21-consult-property" name="propertyTitle" class="s21-form-control" list="s21-property-datalist" placeholder="例：オリオン通りサウスビル 1階/101" maxlength="120" />
+                  <datalist id="s21-property-datalist">
+                    ${propertyTitles.map(t => `<option value="${escapeHtml(t)}"></option>`).join('')}
+                  </datalist>
+                </div>
+                <div class="s21-form-group">
+                  <label class="s21-form-label" for="s21-consult-note">相談内容・ご質問</label>
+                  <textarea id="s21-consult-note" name="note" class="s21-form-control" placeholder="業種や開業予定時期、気になっている点をご記入ください。" maxlength="1000"></textarea>
+                </div>
+                <div class="s21-modal-actions">
+                  <button type="button" class="s21-btn-modal-cancel" data-s21-close-dialog="s21-consult-dialog">キャンセル</button>
+                  <button type="submit" class="s21-btn-modal-submit">この内容で申し込む</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </dialog>
+
+        <dialog class="s21-dialog" id="s21-catalog-dialog" closedby="any" aria-labelledby="s21-catalog-modal-title">
+          <div class="s21-modal-panel">
+            <div class="s21-modal-header">
+              <h3 id="s21-catalog-modal-title">厨房機器・什器リース カタログ（抜粋）</h3>
+              <button type="button" class="s21-modal-close-btn" data-s21-close-dialog="s21-catalog-dialog" aria-label="閉じる" autofocus>
+                ${closeIconSvg}
+              </button>
+            </div>
+            <div class="s21-modal-body">
+              <ul class="s21-catalog-list">
+                <li class="s21-catalog-item">
+                  <div class="s21-catalog-info">
+                    <strong>アンダーカウンター製氷機（25kg）</strong>
+                    <span>保守点検付き・カフェ／バー向け</span>
+                  </div>
+                  <span class="s21-catalog-price">月額 ¥6,800〜</span>
+                </li>
+                <li class="s21-catalog-item">
+                  <div class="s21-catalog-info">
+                    <strong>業務用 縦型冷凍冷蔵庫（4ドア）</strong>
+                    <span>省エネインバーター・搬入設置対応</span>
+                  </div>
+                  <span class="s21-catalog-price">月額 ¥11,500〜</span>
+                </li>
+                <li class="s21-catalog-item">
+                  <div class="s21-catalog-info">
+                    <strong>卓上・自立ガスフライヤー（18L）</strong>
+                    <span>飲食店・惣菜デリ向け</span>
+                  </div>
+                  <span class="s21-catalog-price">月額 ¥5,900〜</span>
+                </li>
+                <li class="s21-catalog-item">
+                  <div class="s21-catalog-info">
+                    <strong>対面冷蔵ショーケース（900mm）</strong>
+                    <span>ベーカリー・スイーツ・デリ向け</span>
+                  </div>
+                  <span class="s21-catalog-price">月額 ¥9,200〜</span>
+                </li>
+              </ul>
+              <div class="s21-modal-actions">
+                <button type="button" class="s21-btn-modal-cancel" data-s21-close-dialog="s21-catalog-dialog">閉じる</button>
+                <button type="button" class="s21-btn-modal-submit" id="s21-btn-catalog-to-consult">リースを相談する</button>
+              </div>
+            </div>
+          </div>
+        </dialog>
+
+        <div class="s21-snackbar" id="s21-snackbar" popover="manual"></div>
+        <div class="sr-only" id="s21-live-announcer" role="status" aria-live="polite" aria-atomic="true"></div>
       </section>
     `;
+  }
+
+  function syncS21() {
+    // 現在のS21表示は静的支持メニューのため追加同期は不要
+  }
+
+  function initS21() {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s21-section');
+    if (!section) return;
+
+    if (section.dataset.s21Bound !== 'true') {
+      section.dataset.s21Bound = 'true';
+
+      const consultDialog = document.getElementById('s21-consult-dialog');
+      const catalogDialog = document.getElementById('s21-catalog-dialog');
+      s21BindDialogBehavior(consultDialog);
+      s21BindDialogBehavior(catalogDialog);
+
+      section.querySelectorAll('[data-s21-consult]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          s21OpenConsult(btn.getAttribute('data-s21-consult') || S21_CONSULT_TOPICS[0], btn);
+        });
+      });
+
+      const openCatalogBtn = document.getElementById('s21-btn-open-catalog');
+      if (openCatalogBtn) {
+        openCatalogBtn.addEventListener('click', () => s21OpenCatalog(openCatalogBtn));
+      }
+
+      const catalogToConsultBtn = document.getElementById('s21-btn-catalog-to-consult');
+      if (catalogToConsultBtn) {
+        catalogToConsultBtn.addEventListener('click', () => {
+          s21OpenConsult('厨房機器・什器リース', openCatalogBtn || catalogToConsultBtn);
+        });
+      }
+
+      section.querySelectorAll('[data-s21-close-dialog]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-s21-close-dialog');
+          const dlg = id ? document.getElementById(id) : null;
+          s21CloseDialog(dlg, 'cancel');
+        });
+      });
+
+      const consultForm = document.getElementById('s21-consult-form');
+      if (consultForm) {
+        consultForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const topicEl = document.getElementById('s21-consult-topic');
+          const propEl = document.getElementById('s21-consult-property');
+          const noteEl = document.getElementById('s21-consult-note');
+          const rawTopic = topicEl ? topicEl.value : S21_CONSULT_TOPICS[0];
+          const topic = S21_CONSULT_TOPICS.includes(rawTopic) ? rawTopic : S21_CONSULT_TOPICS[0];
+          const propertyTitle = propEl ? propEl.value : '';
+          const note = noteEl ? noteEl.value : '';
+
+          if (typeof store.submitSupportConsultation === 'function') {
+            store.submitSupportConsultation({ topic, propertyTitle, note });
+          }
+
+          s21CloseDialog(consultDialog, 'submit');
+          consultForm.reset();
+          s21ShowSnackbar(`「${topic}」の相談申し込みを受け付けました`);
+        });
+      }
+
+      const snackbar = document.getElementById('s21-snackbar');
+      if (snackbar) {
+        snackbar.addEventListener('mouseenter', () => {
+          s21SnackbarPaused = true;
+          s21ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('mouseleave', () => {
+          s21SnackbarPaused = false;
+          if (!snackbar.contains(document.activeElement)) {
+            s21ScheduleSnackbarHide();
+          }
+        });
+        snackbar.addEventListener('focusin', () => {
+          s21SnackbarPaused = true;
+          s21ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('focusout', (ev) => {
+          if (!snackbar.contains(ev.relatedTarget)) {
+            s21SnackbarPaused = false;
+            s21ScheduleSnackbarHide();
+          }
+        });
+      }
+    }
+
+    syncS21();
+  }
+
+  function destroyS21() {
+    s21HideSnackbar();
+    s21ReturnFocusEl = null;
+    s21SwitchingDialogs = false;
+    ['s21-consult-dialog', 's21-catalog-dialog'].forEach((id) => {
+      const dlg = typeof document !== 'undefined' ? document.getElementById(id) : null;
+      if (dlg) s21CloseDialog(dlg, 'navigate');
+    });
   }
 
   // =========================================================================
@@ -11689,7 +12089,7 @@ window.MachirikuScreens = (function() {
     renderEmptyState, resetSearch, handlePropertyImageError,
     renderS01, hydrateS02, renderS02, renderS03, renderS04, initS04, syncS04, destroyS04, renderS05, renderS06, initS06, syncS06, destroyS06, renderS07,
     renderS08, renderS09, renderS10, renderS11, renderS12, renderS13, renderS14,
-    renderS15, renderS16, renderS17, renderS18, renderS19, initS19, syncS19, destroyS19, renderS20, renderS21,
+    renderS15, renderS16, renderS17, renderS18, renderS19, initS19, syncS19, destroyS19, renderS20, renderS21, initS21, syncS21, destroyS21,
     renderS22, renderS23, renderS24, renderS25, renderS26, renderS27, renderS28,
     renderS29, renderS30, renderS31, renderS32, renderS33,
     handleS01Search,

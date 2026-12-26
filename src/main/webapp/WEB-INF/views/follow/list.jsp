@@ -3,7 +3,7 @@
   <jsp:param name="title" value="フォローしている物件 | マチリク" />
   <jsp:param name="description" value="フォローした空き店舗の要望の集まりや、開店の動きをまとめて確認できます。" />
   <jsp:param name="pageScreenId" value="s04" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>
 
     <section class="screen-view s04-view" id="s04-section" data-screen="S04">
@@ -121,5 +121,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s04" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>

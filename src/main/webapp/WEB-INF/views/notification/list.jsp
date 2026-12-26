@@ -7,7 +7,7 @@
   <jsp:param name="title" value="お知らせ | マチリク" />
   <jsp:param name="description" value="投票した物件の動きや、獲得したクーポンの案内をまとめて確認できます。" />
   <jsp:param name="pageScreenId" value="s06" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>
 
     <section class="screen-view s06-view" id="s06-section" data-screen="S06">
@@ -87,5 +87,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s06" />
-  <jsp:param name="assetVersion" value="20261226_notify_s19_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_support_s21_mvc_v1" />
 </jsp:include>
