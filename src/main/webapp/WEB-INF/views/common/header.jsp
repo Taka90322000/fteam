@@ -40,7 +40,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1b4332">
   <title><%= escapeHtml(request.getParameter("title") != null ? request.getParameter("title") : "マチリク | 宇都宮の空き店舗と、欲しいお店") %></title>
-  <link rel="stylesheet" href="${pageContext.request.contextPath}/css/main.css?v=20261226_follow_mvc_v1">
+  <link rel="stylesheet" href="${pageContext.request.contextPath}/css/main.css?v=20261226_notify_mvc_v1">
 </head>
 <body>
   <a class="skip-link" href="#main-app-container">本文へ移動</a>
@@ -61,10 +61,26 @@
           </span>
           <span class="btn-header-action profile-link" style="cursor:default;"><span id="header-user-name"><%= escapeHtml(userName) %></span></span>
         <% } else if (currentUser != null) { %>
+          <a id="header-notif-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationList.action" class="btn-header-action notification-link" aria-label="お知らせ" title="お知らせ">
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span id="header-notif-badge" class="badge-counter" hidden>0</span>
+          </a>
           <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/user/Profile.action" class="btn-header-action profile-link">
             <span id="header-user-name"><%= escapeHtml(userName) %></span>
           </a>
         <% } else if (isDemoSession) { %>
+          <a id="header-notif-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationList.action" class="btn-header-action notification-link" aria-label="お知らせ" title="お知らせ">
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span id="header-notif-badge" class="badge-counter" hidden>0</span>
+          </a>
           <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" style="display:inline; margin:0;">
             <input type="hidden" name="csrfToken" value="<%= escapeHtml(logoutCsrfToken) %>">
             <input type="hidden" name="next" value="login">
@@ -73,6 +89,14 @@
             </button>
           </form>
         <% } else { %>
+          <a id="header-notif-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationList.action" class="btn-header-action notification-link" aria-label="お知らせ" title="お知らせ">
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span id="header-notif-badge" class="badge-counter" hidden>0</span>
+          </a>
           <a href="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Login.action" class="btn-header-action profile-link">
             <span>ログイン</span>
           </a>
@@ -119,6 +143,61 @@
       if (nameEl && window.MutationObserver) {
         new MutationObserver(updateHeaderTicker).observe(nameEl, { childList: true, characterData: true, subtree: true });
       }
+      function readUnreadNotifCount() {
+        try {
+          if (!window.localStorage) return 0;
+          var cached = window.localStorage.getItem('machiriku_unread_notif_count');
+          if (cached !== null) {
+            var n = parseInt(cached, 10);
+            return Number.isFinite(n) && n > 0 ? n : 0;
+          }
+          for (var i = 0; i < window.localStorage.length; i++) {
+            var k = window.localStorage.key(i);
+            if (!k || k.indexOf('machiriku_app_state_') !== 0) continue;
+            var raw = window.localStorage.getItem(k);
+            if (!raw) continue;
+            var parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.notifications)) {
+              return parsed.notifications.filter(function(item) { return item && !item.isRead; }).length;
+            }
+          }
+        } catch (_) {}
+        return 0;
+      }
+      function updateHeaderNotifBadge() {
+        var badge = document.getElementById('header-notif-badge');
+        var link = document.getElementById('header-notif-link');
+        if (!badge) return;
+        var count = readUnreadNotifCount();
+        if (count > 0) {
+          badge.hidden = false;
+          badge.textContent = count > 99 ? '99+' : String(count);
+          badge.style.display = 'inline-flex';
+          if (link) {
+            var label = 'お知らせ（未読 ' + count + '件）';
+            link.setAttribute('aria-label', label);
+            link.setAttribute('title', label);
+          }
+        } else {
+          badge.hidden = true;
+          badge.textContent = '0';
+          badge.style.display = 'none';
+          if (link) {
+            link.setAttribute('aria-label', 'お知らせ');
+            link.setAttribute('title', 'お知らせ');
+          }
+        }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', updateHeaderNotifBadge);
+      } else {
+        updateHeaderNotifBadge();
+      }
+      window.addEventListener('storage', function(e) {
+        if (!e || !e.key || e.key === 'machiriku_unread_notif_count' || e.key.indexOf('machiriku_app_state_') === 0) {
+          updateHeaderNotifBadge();
+        }
+      });
     })();
   </script>
   <%-- 初期設定を進めている間は、通常ページ用の下段ナビゲーションを表示しない。 --%>

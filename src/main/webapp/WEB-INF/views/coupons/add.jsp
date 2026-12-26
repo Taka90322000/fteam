@@ -12,7 +12,7 @@
   <jsp:param name="title" value="クーポンをつくる | マチリク" />
   <jsp:param name="description" value="出店店舗の割引率・割引額・無料サービスクーポンを作成し、投票住民・アンケート回答者・登録住民へ配布します。" />
   <jsp:param name="pageScreenId" value="s29" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>
 
     <section id="s29-section" class="screen-view s29-view" data-screen="S29">
@@ -371,5 +371,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s29" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>

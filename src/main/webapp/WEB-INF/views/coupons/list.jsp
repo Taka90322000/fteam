@@ -3,7 +3,7 @@
   <jsp:param name="title" value="受け取ったクーポン | マチリク" />
   <jsp:param name="description" value="受け取ったクーポンの確認や、お会計時のスタッフ提示・消込を行います。" />
   <jsp:param name="pageScreenId" value="s30" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>
 
     <section id="s30-section" class="screen-view s30-view" data-screen="S30">
@@ -109,5 +109,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s30" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>

@@ -52,6 +52,16 @@ window.MachirikuApp = (function() {
           return;
         }
       }
+      if (change.type === 'notification' && currentScreenId === 's06') {
+        if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.supports === 'function' && window.MachirikuNotifyPages.supports(getFixedScreen())) {
+          window.MachirikuNotifyPages.sync();
+          return;
+        }
+        if (typeof screens.syncS06 === 'function') {
+          screens.syncS06();
+          return;
+        }
+      }
       if (change.type === 'coupon_create' && currentScreenId === 's29') {
         return;
       }
@@ -194,6 +204,7 @@ window.MachirikuApp = (function() {
     s03: '/property/vote.jsp',
     s04: '/jp/machiriku/servlet/follow/FollowList.action',
     s05: '/matching/progress.jsp',
+    s06: '/jp/machiriku/servlet/notification/NotificationList.action',
     b01: '/property/apply.jsp',
     s08: '/property/apply.jsp',
     b02: '/matching/applications.jsp',
@@ -435,6 +446,14 @@ window.MachirikuApp = (function() {
     if (renderedScreenId === 's04' && currentScreenId !== 's04' && typeof screens.destroyS04 === 'function') {
       screens.destroyS04();
     }
+    if (renderedScreenId === 's06' && currentScreenId !== 's06') {
+      if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.destroy === 'function') {
+        window.MachirikuNotifyPages.destroy();
+      }
+      if (typeof screens.destroyS06 === 'function') {
+        screens.destroyS06();
+      }
+    }
     const fixedScreen = getFixedScreen();
     const rawHash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.slice(1) : '';
     if (renderedScreenId !== null && rawHash === 'main-app-container') {
@@ -611,6 +630,14 @@ window.MachirikuApp = (function() {
     if (renderedScreenId === 's04' && currentScreenId !== 's04' && typeof screens.destroyS04 === 'function') {
       screens.destroyS04();
     }
+    if (renderedScreenId === 's06' && currentScreenId !== 's06') {
+      if (window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.destroy === 'function') {
+        window.MachirikuNotifyPages.destroy();
+      }
+      if (typeof screens.destroyS06 === 'function') {
+        screens.destroyS06();
+      }
+    }
     const fixedScreen = getFixedScreen();
     if (fixedScreen && isUserAuthenticated()) {
       const fixedAuthCheck = checkRouteAuthorization(fixedScreen);
@@ -668,6 +695,14 @@ window.MachirikuApp = (function() {
 
     if (fixedScreen && window.MachirikuFollowPages && typeof window.MachirikuFollowPages.supports === 'function' && window.MachirikuFollowPages.supports(fixedScreen)) {
       window.MachirikuFollowPages.hydrate(fixedScreen, currentParams);
+      renderedScreenId = fixedScreen;
+      updateSubnavActive();
+      updateDocumentTitle();
+      return;
+    }
+
+    if (fixedScreen && window.MachirikuNotifyPages && typeof window.MachirikuNotifyPages.supports === 'function' && window.MachirikuNotifyPages.supports(fixedScreen)) {
+      window.MachirikuNotifyPages.hydrate(fixedScreen, currentParams);
       renderedScreenId = fixedScreen;
       updateSubnavActive();
       updateDocumentTitle();
@@ -742,6 +777,10 @@ window.MachirikuApp = (function() {
       if (typeof screens.initS04 === 'function') {
         screens.initS04();
       }
+    } else if (currentScreenId === "s06") {
+      if (typeof screens.initS06 === 'function') {
+        screens.initS06();
+      }
     } else if (currentScreenId === "s18") {
       if (typeof screens.initS18MapPicker === 'function') {
         screens.initS18MapPicker();
@@ -776,6 +815,7 @@ window.MachirikuApp = (function() {
   const FIXED_PAGE_TITLES = {
     s04: 'フォローしている物件 | マチリク',
     s05: '開店のようす・出店進捗 | マチリク',
+    s06: 'お知らせ | マチリク',
     r01: '投票 | マチリク',
     b01: '出店応募 | マチリク',
     b02: '応募状況確認 | マチリク',
@@ -1033,23 +1073,45 @@ window.MachirikuApp = (function() {
     }
 
     // 未読通知バッジ
-    const unreadCount = (state.notifications || []).filter(n => !n.isRead).length;
+    const unreadCount = (state.notifications || []).filter(n => n && !n.isRead).length;
     const badgeEl = document.getElementById("header-notif-badge");
+    const notifLinkEl = document.getElementById("header-notif-link") || document.querySelector(".notification-link");
     if (badgeEl) {
       if (unreadCount > 0 && !isOnboarding) {
         badgeEl.hidden = false;
-        badgeEl.textContent = unreadCount;
-        badgeEl.style.display = "inline-block";
+        badgeEl.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
+        badgeEl.style.display = "inline-flex";
       } else {
         badgeEl.hidden = true;
+        badgeEl.textContent = "0";
         badgeEl.style.display = "none";
       }
     }
+    if (notifLinkEl) {
+      const notifLabel = unreadCount > 0 && !isOnboarding ? `お知らせ（未読 ${unreadCount}件）` : 'お知らせ';
+      notifLinkEl.setAttribute('aria-label', notifLabel);
+      notifLinkEl.setAttribute('title', notifLabel);
+    }
+    updateHeaderNotifActive();
 
     // ロール別サブナビゲーションリンクの動的更新（初期設定中以外）
     if (!isOnboarding) {
       renderSubnavLinks(state.currentRole);
     }
+  }
+
+  function updateHeaderNotifActive() {
+    if (typeof document === 'undefined') return;
+    const activeScreen = String(getFixedScreen() || currentScreenId || '').toLowerCase();
+    const isActive = activeScreen === 's06';
+    document.querySelectorAll('.notification-link').forEach((link) => {
+      link.classList.toggle('is-active', isActive);
+      if (isActive) {
+        link.setAttribute('aria-current', 'page');
+      } else {
+        link.removeAttribute('aria-current');
+      }
+    });
   }
 
   function isNavTabActive(tabHashScreenId, activeScreen) {
@@ -1107,6 +1169,7 @@ window.MachirikuApp = (function() {
         l.removeAttribute('aria-current');
       }
     });
+    updateHeaderNotifActive();
   }
 
   // ヘッダー名前の自動横スクロール（文字数が表示幅を超えた場合のティッカープレビュー）

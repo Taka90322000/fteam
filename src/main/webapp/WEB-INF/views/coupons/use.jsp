@@ -3,7 +3,7 @@
   <jsp:param name="title" value="クーポンを使う | マチリク" />
   <jsp:param name="description" value="お会計時にスタッフへ提示し、ミシン目をスワイプしてクーポンを利用します。" />
   <jsp:param name="pageScreenId" value="s31" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>
 
     <section id="s31-section" class="screen-view s30-view s31-view" data-screen="S31">
@@ -77,5 +77,5 @@
 
 <jsp:include page="/WEB-INF/views/common/portal_footer.jsp">
   <jsp:param name="pageScreenId" value="s31" />
-  <jsp:param name="assetVersion" value="20261226_follow_mvc_v1" />
+  <jsp:param name="assetVersion" value="20261226_notify_mvc_v1" />
 </jsp:include>

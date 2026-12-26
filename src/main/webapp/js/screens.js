@@ -10,7 +10,7 @@ window.MachirikuScreens = (function() {
     S01: ["空き店舗を探す", ""],
     S03: ["欲しいお店に投票", "第1希望は必須です。第2・第3希望も選べます。"],
     S04: ["フォローしている物件", "気になる空き店舗の要望や、開店の動きをまとめて確認できます。"], S05: ["開店のようす", "投票した物件の、その後を確認できます。"],
-    S06: ["お知らせ", ""], S07: ["地域の需要", "物件ごとの投票と、希望業種を確認できます。"],
+    S06: ["お知らせ", "投票した物件の動きや、獲得したクーポンの案内をまとめて確認できます。"], S07: ["地域の需要", "物件ごとの投票と、希望業種を確認できます。"],
     S08: ["出店を申し込む", "出店したいお店の内容をオーナーに伝えます。"],
     S09: ["出店の申し込み", ""], S10: ["申し込みの詳細", ""],
     S11: ["管理している物件", ""], S12: [null, "賃料や設備、入居できる業種を入力してください。"],
@@ -85,6 +85,7 @@ window.MachirikuScreens = (function() {
     '#r01': '/property/vote.jsp',
     '#s04': '/jp/machiriku/servlet/follow/FollowList.action',
     '#s05': '/matching/progress.jsp',
+    '#s06': '/jp/machiriku/servlet/notification/NotificationList.action',
     '#s08': '/property/apply.jsp',
     '#b01': '/property/apply.jsp',
     '#b02': '/matching/applications.jsp',
@@ -2832,44 +2833,619 @@ window.MachirikuScreens = (function() {
   // =========================================================================
   // S06: 通知一覧 (全員)
   // =========================================================================
-  function renderS06() {
+  let s06ActiveFilter = 'all';
+  let s06UndoSnapshot = null;
+  let s06SnackbarTimer = 0;
+  let s06SnackbarPaused = false;
+  let s06SnackbarDuration = 4200;
+  let s06SkipNextSync = false;
+
+  function s06SupportsPopover() {
+    if (typeof HTMLElement === 'undefined') return false;
+    return 'popover' in HTMLElement.prototype;
+  }
+
+  function s06FormatTimestamp(rawIso, fallbackText) {
+    if (rawIso) {
+      const d = new Date(rawIso);
+      if (!Number.isNaN(d.getTime())) {
+        const pad = (num) => String(num).padStart(2, '0');
+        return {
+          label: `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+          iso: d.toISOString()
+        };
+      }
+    }
+    return {
+      label: String(fallbackText || ''),
+      iso: ''
+    };
+  }
+
+  function s06GetIconSvg(iconType) {
+    if (iconType === 'coupon') {
+      return `
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7z"></path>
+          <line x1="9" y1="5" x2="9" y2="19" stroke-dasharray="2 2"></line>
+        </svg>
+      `;
+    }
+    if (iconType === 'vote') {
+      return `
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+          <polyline points="22 4 12 14.01 9 11.01"></polyline>
+        </svg>
+      `;
+    }
+    return `
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+        <polyline points="9 22 9 12 15 12 15 22"></polyline>
+      </svg>
+    `;
+  }
+
+  function s06ResolveDestination(n) {
+    const rawScreen = String(n?.linkScreen || '').trim().toLowerCase();
+    if (!rawScreen || !/^[a-z0-9]+$/.test(rawScreen)) {
+      return { screenId: '', params: {}, href: '' };
+    }
+    const cleanParams = {};
+    if (n?.linkParams && typeof n.linkParams === 'object' && !Array.isArray(n.linkParams)) {
+      Object.keys(n.linkParams).forEach((k) => {
+        const v = n.linkParams[k];
+        if (v !== undefined && v !== null && String(v) !== '') {
+          cleanParams[k] = String(v);
+        }
+      });
+    }
+    if (!cleanParams.id && n?.targetId && ['o10', 's10', 's02', 's05', 's30', 's26', 's14'].includes(rawScreen)) {
+      cleanParams.id = String(n.targetId);
+    }
+    if (!cleanParams.propId && n?.propId && ['o10', 's13', 's14', 's15'].includes(rawScreen)) {
+      cleanParams.propId = String(n.propId);
+    }
+    let screenId = rawScreen;
+    if ((rawScreen === 'o03' || rawScreen === 's10') && cleanParams.id) {
+      screenId = 'o10';
+    }
+    let href = '';
+    if (typeof window !== 'undefined' && typeof window.MachirikuApp?.buildScreenUrl === 'function') {
+      href = window.MachirikuApp.buildScreenUrl(screenId, cleanParams);
+    } else {
+      const qs = Object.keys(cleanParams)
+        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(cleanParams[k])}`)
+        .join('&');
+      href = resolveScreenHref(`#${screenId}${qs ? `?${qs}` : ''}`);
+    }
+    return { screenId, params: cleanParams, href };
+  }
+
+  function s06IsAuthenticated() {
+    if (typeof window !== 'undefined' && typeof window.MachirikuApp?.isUserAuthenticated === 'function') {
+      return Boolean(window.MachirikuApp.isUserAuthenticated());
+    }
+    if (typeof document !== 'undefined' && document.body) {
+      return document.body.getAttribute('data-authenticated') === 'true';
+    }
+    return false;
+  }
+
+  function s06FormatDateLabel(rawDate) {
+    const m = String(rawDate || '').trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (!m) return String(rawDate || '').trim();
+    return `${m[1]}/${m[2].padStart(2, '0')}/${m[3].padStart(2, '0')}`;
+  }
+
+  function s06NormalizeLegacyCopy(type, rawTitle, rawBody, n) {
+    const legacyPrefixRe = /^【(?:投票完了|新規出店応募|応募ステータス更新|出店オファー|オファー承諾|オファー辞退|契約記録保存|引渡し完了|受領確認済|引渡し確認済|開店のお知らせ|開店のようす更新|開店のようす公開|PR掲載開始)】\s*/;
+    let title = String(rawTitle || '').replace(legacyPrefixRe, '');
+    let body = String(rawBody || '');
+
+    if (type === 'coupon' && title === 'アンケートへのご回答ありがとうございました') {
+      const couponObj = (n?.targetId && typeof store.getCouponById === 'function')
+        ? store.getCouponById(n.targetId)
+        : null;
+      if (couponObj) {
+        title = `『${couponObj.storeName}』${couponObj.discountValue}クーポンを獲得`;
+        const expireLabel = s06FormatDateLabel(couponObj.expireDate);
+        body = `アンケートへのご回答ありがとうございます。特典「${couponObj.title || couponObj.discountValue}」を進呈しました${expireLabel ? `（有効期限：${expireLabel}まで）` : ''}。`;
+      } else {
+        const m = body.match(/『([^』]+)』.*?「([^」]+)」/);
+        if (m) {
+          title = `『${m[1]}』${m[2]}クーポンを獲得`;
+          body = `アンケートへのご回答ありがとうございます。${body}`;
+        }
+      }
+    }
+    return { title, body };
+  }
+
+  function s06NormalizeNotification(n) {
+    const type = String(n?.type || 'system').toLowerCase();
+    const dest = s06ResolveDestination(n);
+    const ts = s06FormatTimestamp(n?.createdAt, n?.date);
+    const copy = s06NormalizeLegacyCopy(type, n?.title, n?.body, n);
+
+    let category = 'property';
+    let iconType = 'progress';
+    let categoryLabel = '物件・お知らせ';
+    let actionLabel = '詳細を見る';
+
+    if (type === 'coupon') {
+      category = 'coupon';
+      iconType = 'coupon';
+      categoryLabel = 'クーポン獲得';
+      actionLabel = 'クーポンを確認する';
+    } else if (type === 'vote') {
+      category = 'property';
+      iconType = 'vote';
+      categoryLabel = '投票完了';
+      actionLabel = '物件の詳細を見る';
+    } else if (type === 'progress') {
+      category = 'property';
+      iconType = 'progress';
+      categoryLabel = '開店の動き';
+      actionLabel = dest.screenId === 's15' ? '出店計画を作成する' : '開店のようすを見る';
+    } else if (type === 'application') {
+      category = 'property';
+      iconType = 'progress';
+      categoryLabel = '出店応募';
+      actionLabel = '申込の詳細を確認する';
+    } else if (type === 'offer') {
+      category = 'property';
+      iconType = 'progress';
+      categoryLabel = '出店オファー';
+      actionLabel = dest.screenId === 's13' ? 'オファー履歴を確認する' : 'オファーを確認する';
+    } else if (type === 'contract') {
+      category = 'property';
+      iconType = 'progress';
+      categoryLabel = '契約・引渡し';
+      actionLabel = '契約・引渡しを確認する';
+    } else if (type === 'survey') {
+      category = 'property';
+      iconType = 'vote';
+      categoryLabel = 'アンケート';
+      actionLabel = 'アンケートを確認する';
+    }
+
+    return {
+      id: String(n?.id || ''),
+      type,
+      category,
+      iconType,
+      categoryLabel,
+      title: copy.title,
+      body: copy.body,
+      timeLabel: ts.label,
+      timeIso: ts.iso,
+      actionLabel,
+      href: dest.href,
+      hasLink: Boolean(dest.href),
+      isRead: Boolean(n?.isRead)
+    };
+  }
+
+  function s06GetNormalizedNotifications() {
     const state = store.getState();
-    const notifs = state.notifications || [];
-    if (!notifs.length) return renderEmptyState('S06', 'お知らせはまだありません', '物件のフォローや投票をすると、ここで動きを確認できます。');
+    return (Array.isArray(state.notifications) ? state.notifications : []).map(s06NormalizeNotification);
+  }
+
+  function s06BuildListHtml(items, totalCount) {
+    if (items.length === 0) {
+      if (totalCount === 0) {
+        const homeHref = resolveScreenHref('#s01');
+        return `
+          <li class="s06-empty-state">
+            <div class="s06-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+              </svg>
+            </div>
+            <h2>お知らせはまだありません</h2>
+            <p>物件のフォローや投票、アンケート回答をすると、ここでお知らせを確認できます。</p>
+            <a class="s06-btn-secondary" href="${escapeHtml(homeHref)}">空き店舗を探しに行く</a>
+          </li>
+        `;
+      }
+      const isUnreadEmpty = s06ActiveFilter === 'unread';
+      return `
+        <li class="s06-empty-state">
+          <div class="s06-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+          </div>
+          <h2>${isUnreadEmpty ? '未読のお知らせはありません' : '該当するお知らせはありません'}</h2>
+          <p>${isUnreadEmpty ? '新しいお知らせが届くと、こちらに一覧で表示されます。' : '他のタブからすべてのお知らせを確認できます。'}</p>
+          <button type="button" class="s06-btn-secondary" data-s06-show-all="true">すべてのお知らせを見る</button>
+        </li>
+      `;
+    }
+
+    return items.map((item) => `
+      <li class="s06-notif-item${item.isRead ? '' : ' is-unread'}" data-notif-id="${escapeHtml(item.id)}">
+        <div class="s06-notif-icon type-${escapeHtml(item.iconType)}" aria-hidden="true">
+          ${s06GetIconSvg(item.iconType)}
+        </div>
+        <div class="s06-notif-body">
+          <div class="s06-notif-meta-row">
+            <div class="s06-notif-badges">
+              <span class="s06-cat-chip type-${escapeHtml(item.iconType)}">${escapeHtml(item.categoryLabel)}</span>
+              ${item.isRead ? '' : '<span class="s06-unread-chip">未読</span>'}
+            </div>
+            <time class="s06-notif-time"${item.timeIso ? ` datetime="${escapeHtml(item.timeIso)}"` : ''}>${escapeHtml(item.timeLabel)}</time>
+          </div>
+          <h2 class="s06-notif-title">${escapeHtml(item.title)}</h2>
+          <p class="s06-notif-desc">${escapeHtml(item.body)}</p>
+          <div class="s06-notif-actions">
+            ${item.hasLink ? `
+              <a class="s06-action-link-btn" href="${escapeHtml(item.href)}" data-s06-open-id="${escapeHtml(item.id)}">
+                <span>${escapeHtml(item.actionLabel)}</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+              </a>
+            ` : '<span></span>'}
+            <button type="button" class="s06-read-toggle-btn" data-s06-toggle-read-id="${escapeHtml(item.id)}">${item.isRead ? '未読に戻す' : '既読にする'}</button>
+          </div>
+        </div>
+      </li>
+    `).join('');
+  }
+
+  function s06FilterNotifications(items) {
+    return items.filter((n) => {
+      if (s06ActiveFilter === 'unread') return !n.isRead;
+      if (s06ActiveFilter === 'coupon') return n.category === 'coupon';
+      if (s06ActiveFilter === 'property') return n.category === 'property';
+      return true;
+    });
+  }
+
+  function s06Announce(message) {
+    if (typeof document === 'undefined') return;
+    const announcer = document.getElementById('s06-live-announcer');
+    if (announcer) {
+      announcer.textContent = '';
+      setTimeout(() => {
+        announcer.textContent = message;
+      }, 30);
+    }
+  }
+
+  function s06ClearSnackbarTimer() {
+    if (s06SnackbarTimer) {
+      clearTimeout(s06SnackbarTimer);
+      s06SnackbarTimer = 0;
+    }
+  }
+
+  function s06HideSnackbar(clearUndo = false) {
+    s06ClearSnackbarTimer();
+    if (clearUndo) s06UndoSnapshot = null;
+    if (typeof document === 'undefined') return;
+    const snackbar = document.getElementById('s06-snackbar');
+    if (!snackbar) return;
+    if (s06SupportsPopover() && typeof snackbar.hidePopover === 'function') {
+      try {
+        if (snackbar.matches(':popover-open')) {
+          snackbar.hidePopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.remove('is-visible');
+  }
+
+  function s06ScheduleSnackbarHide() {
+    s06ClearSnackbarTimer();
+    if (s06SnackbarPaused) return;
+    s06SnackbarTimer = setTimeout(() => {
+      const snackbar = typeof document !== 'undefined' ? document.getElementById('s06-snackbar') : null;
+      if (snackbar && snackbar.contains(document.activeElement)) return;
+      s06HideSnackbar(false);
+    }, s06SnackbarDuration);
+  }
+
+  function s06ShowSnackbar(message, { canUndo = false, duration = 4200 } = {}) {
+    if (typeof document === 'undefined') return;
+    const snackbar = document.getElementById('s06-snackbar');
+    const textEl = document.getElementById('s06-snackbar-text');
+    const undoBtn = document.getElementById('s06-btn-undo');
+    if (!snackbar || !textEl) return;
+
+    s06SnackbarDuration = duration;
+    textEl.textContent = message;
+    if (undoBtn) {
+      undoBtn.hidden = !canUndo;
+    }
+    if (s06SupportsPopover() && typeof snackbar.showPopover === 'function') {
+      try {
+        if (!snackbar.matches(':popover-open')) {
+          snackbar.showPopover();
+        }
+      } catch (_) {}
+    }
+    snackbar.classList.add('is-visible');
+    s06Announce(canUndo ? `${message}。元に戻す操作が利用できます。` : message);
+    s06SnackbarPaused = false;
+    s06ScheduleSnackbarHide();
+  }
+
+  function renderS06() {
+    const items = s06GetNormalizedNotifications();
+    const total = items.length;
+    const unreadCount = items.filter((n) => !n.isRead).length;
+    const couponCount = items.filter((n) => n.category === 'coupon').length;
+    const propertyCount = items.filter((n) => n.category === 'property').length;
+    const filtered = s06FilterNotifications(items);
+
+    const badgeText = total === 0 ? '0件' : (unreadCount > 0 ? `未読 ${unreadCount}件` : 'すべて既読');
+    const badgeAllRead = unreadCount === 0;
+    const isAuthed = s06IsAuthenticated();
+    const homeHref = resolveScreenHref('#s01');
+    const selfHref = resolveScreenHref('#s06');
+    const settingsHref = resolveScreenHref('#s19');
+    const loginHref = (typeof window !== 'undefined' && typeof window.MachirikuApp?.buildScreenUrl === 'function')
+      ? window.MachirikuApp.buildScreenUrl('s16')
+      : resolveScreenHref('#s16');
 
     return `
-      <section class="screen-view s06-view" data-screen="S06">
-        ${renderHeaderBanner("S06", "通知一覧", "共通", "投票した物件の進捗、配布されたクーポン、申込のステータス更新をお知らせします。")}
+      <section class="screen-view s06-view" id="s06-section" data-screen="S06">
+        <div class="s06-shell">
+          <nav class="s06-breadcrumb" aria-label="パンくずリスト">
+            <ol>
+              <li><a href="${escapeHtml(homeHref)}">ホーム</a></li>
+              <li><a href="${escapeHtml(selfHref)}" aria-current="page">お知らせ</a></li>
+            </ol>
+          </nav>
 
-        <div class="data-table-wrapper" style="max-width:850px; margin:0 auto;">
-          <div style="padding:1rem 1.25rem; border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-weight:700; font-size:0.95rem;">すべてのおしらせ（${notifs.length}件）</span>
-            <button type="button" class="btn-secondary" style="font-size:0.875rem; padding:0.25rem 0.6rem;" onclick="MachirikuScreens.markAllNotifsRead()">すべて既読にする</button>
-          </div>
-          <div style="display:flex; flex-direction:column;">
-            ${notifs.map(n => `
-              <div style="padding:1.15rem 1.25rem; border-bottom:1px solid var(--border-color); display:flex; gap:1rem; align-items:flex-start; ${!n.isRead ? 'background-color:var(--primary-50);' : ''}">
-                <div style="font-size:1.4rem;">
-                  ${n.type === 'coupon' ? '' : (n.type === 'vote' ? '' : (n.type === 'progress' ? '' : ''))}
-                </div>
-                <div style="flex:1;">
-                  <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:0.25rem;">
-                    <h4 style="font-size:0.95rem; font-weight:800; color:var(--text-main);">${escapeHtml(n.title)}</h4>
-                    <span style="font-size:0.875rem; color:var(--text-muted);">${escapeHtml(n.date)}</span>
-                  </div>
-                  <p style="font-size:0.875rem; color:var(--text-sub); line-height:1.5; margin-bottom:0.4rem;">${escapeHtml(n.body)}</p>
-                  ${n.linkScreen ? `
-                    <button type="button" class="btn-header-action" style="font-size:0.875rem; padding:0.2rem 0.5rem;" onclick="MachirikuApp.navigate('${n.linkScreen}')">
-                      該当画面へ移動 
-                    </button>
-                  ` : ''}
-                </div>
+          <header class="s06-page-head">
+            <div class="s06-page-head-main">
+              <div class="s06-page-title-row">
+                <h1 class="s06-page-title">お知らせ</h1>
+                <span class="s06-unread-summary-badge${badgeAllRead ? ' is-all-read' : ''}" id="s06-unread-badge">${escapeHtml(badgeText)}</span>
               </div>
-            `).join("")}
+              <p class="s06-page-sub">投票した物件の動きや、獲得したクーポンの案内をまとめて確認できます。</p>
+            </div>
+            <a class="s06-settings-link" href="${escapeHtml(settingsHref)}">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              </svg>
+              <span>通知設定</span>
+            </a>
+          </header>
+
+          <div class="s06-guest-notice" id="s06-guest-notice" role="note"${isAuthed ? ' hidden' : ''}>
+            <svg class="s06-guest-notice-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="16" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12.01" y2="8"></line>
+            </svg>
+            <p class="s06-guest-notice-text">
+              <span class="s06-guest-sentence">現在ログインしていないため、お知らせやクーポンはこのブラウザに保存されます。</span><span class="s06-guest-sentence">ログインすると別端末でも確認できます。</span>
+            </p>
+            <a class="s06-guest-login-link" href="${escapeHtml(isJspMode() ? `${getAppContextPath()}/jp/machiriku/servlet/auth/Login.action` : loginHref)}">ログイン</a>
           </div>
+
+          <div class="s06-controls-bar">
+            <div class="s06-seg-tabs" role="group" aria-label="お知らせの絞り込み">
+              <button type="button" class="s06-seg-tab${s06ActiveFilter === 'all' ? ' is-active' : ''}" data-s06-filter="all" aria-pressed="${s06ActiveFilter === 'all'}">
+                すべて <span class="s06-seg-count" id="s06-count-all">${total}</span>
+              </button>
+              <button type="button" class="s06-seg-tab${s06ActiveFilter === 'unread' ? ' is-active' : ''}" data-s06-filter="unread" aria-pressed="${s06ActiveFilter === 'unread'}">
+                未読 <span class="s06-seg-count" id="s06-count-unread">${unreadCount}</span>
+              </button>
+              <button type="button" class="s06-seg-tab${s06ActiveFilter === 'coupon' ? ' is-active' : ''}" data-s06-filter="coupon" aria-pressed="${s06ActiveFilter === 'coupon'}">
+                クーポン <span class="s06-seg-count" id="s06-count-coupon">${couponCount}</span>
+              </button>
+              <button type="button" class="s06-seg-tab${s06ActiveFilter === 'property' ? ' is-active' : ''}" data-s06-filter="property" aria-pressed="${s06ActiveFilter === 'property'}">
+                物件・投票 <span class="s06-seg-count" id="s06-count-property">${propertyCount}</span>
+              </button>
+            </div>
+
+            <button type="button" class="s06-btn-mark-all" id="s06-btn-mark-all"${unreadCount === 0 ? ' disabled' : ''}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+              <span id="s06-mark-all-label">${unreadCount > 0 ? 'すべて既読にする' : 'すべて既読済み'}</span>
+            </button>
+          </div>
+
+          <section class="s06-notif-panel" aria-label="お知らせ一覧">
+            <ul class="s06-notif-list" id="s06-notif-list">
+              ${s06BuildListHtml(filtered, total)}
+            </ul>
+          </section>
+
+          <div class="s06-snackbar" id="s06-snackbar" popover="manual" role="status" aria-live="polite" aria-atomic="true">
+            <span class="s06-snackbar-text" id="s06-snackbar-text"></span>
+            <button type="button" class="s06-snackbar-undo" id="s06-btn-undo" hidden>元に戻す</button>
+            <button type="button" class="s06-snackbar-close" id="s06-btn-snackbar-close" aria-label="通知を閉じる">×</button>
+          </div>
+          <div class="visually-hidden" id="s06-live-announcer" aria-live="polite" aria-atomic="true"></div>
         </div>
       </section>
     `;
+  }
+
+  function syncS06() {
+    if (s06SkipNextSync || typeof document === 'undefined') return;
+    const section = document.getElementById('s06-section');
+    if (!section) return;
+
+    const items = s06GetNormalizedNotifications();
+    const total = items.length;
+    const unreadCount = items.filter((n) => !n.isRead).length;
+    const couponCount = items.filter((n) => n.category === 'coupon').length;
+    const propertyCount = items.filter((n) => n.category === 'property').length;
+
+    const cAll = document.getElementById('s06-count-all');
+    const cUnread = document.getElementById('s06-count-unread');
+    const cCoupon = document.getElementById('s06-count-coupon');
+    const cProperty = document.getElementById('s06-count-property');
+    if (cAll) cAll.textContent = String(total);
+    if (cUnread) cUnread.textContent = String(unreadCount);
+    if (cCoupon) cCoupon.textContent = String(couponCount);
+    if (cProperty) cProperty.textContent = String(propertyCount);
+
+    const badgeEl = document.getElementById('s06-unread-badge');
+    const btnMarkAll = document.getElementById('s06-btn-mark-all');
+    const markAllLabel = document.getElementById('s06-mark-all-label');
+    const guestNotice = document.getElementById('s06-guest-notice');
+    if (guestNotice) {
+      guestNotice.hidden = s06IsAuthenticated();
+    }
+
+    if (badgeEl) {
+      if (total === 0) {
+        badgeEl.textContent = '0件';
+        badgeEl.classList.add('is-all-read');
+      } else if (unreadCount > 0) {
+        badgeEl.textContent = `未読 ${unreadCount}件`;
+        badgeEl.classList.remove('is-all-read');
+      } else {
+        badgeEl.textContent = 'すべて既読';
+        badgeEl.classList.add('is-all-read');
+      }
+    }
+
+    if (btnMarkAll) btnMarkAll.disabled = unreadCount === 0;
+    if (markAllLabel) markAllLabel.textContent = unreadCount > 0 ? 'すべて既読にする' : 'すべて既読済み';
+
+    section.querySelectorAll('[data-s06-filter]').forEach((btn) => {
+      const isActive = btn.getAttribute('data-s06-filter') === s06ActiveFilter;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', String(isActive));
+    });
+
+    const listEl = document.getElementById('s06-notif-list');
+    if (listEl) {
+      const filtered = s06FilterNotifications(items);
+      listEl.innerHTML = s06BuildListHtml(filtered, total);
+    }
+  }
+
+  function initS06() {
+    if (typeof document === 'undefined') return;
+    const section = document.getElementById('s06-section');
+    if (!section) return;
+
+    if (section.dataset.s06Bound !== 'true') {
+      section.dataset.s06Bound = 'true';
+
+      section.querySelectorAll('[data-s06-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          s06ActiveFilter = btn.getAttribute('data-s06-filter') || 'all';
+          syncS06();
+        });
+      });
+
+      const btnMarkAll = document.getElementById('s06-btn-mark-all');
+      if (btnMarkAll) {
+        btnMarkAll.addEventListener('click', () => {
+          const unreadIds = store.markAllNotificationsRead();
+          if (!unreadIds || unreadIds.length === 0) return;
+          s06UndoSnapshot = unreadIds;
+          s06ShowSnackbar(`${unreadIds.length}件のお知らせをすべて既読にしました`, { canUndo: true, duration: 6000 });
+        });
+      }
+
+      const listEl = document.getElementById('s06-notif-list');
+      if (listEl) {
+        listEl.addEventListener('click', (e) => {
+          const showAllBtn = e.target.closest('[data-s06-show-all]');
+          if (showAllBtn) {
+            s06ActiveFilter = 'all';
+            syncS06();
+            return;
+          }
+
+          const toggleBtn = e.target.closest('[data-s06-toggle-read-id]');
+          if (toggleBtn) {
+            const id = toggleBtn.getAttribute('data-s06-toggle-read-id');
+            const res = store.toggleNotificationRead(id);
+            if (res && res.changed) {
+              s06UndoSnapshot = null;
+              s06ShowSnackbar(res.isRead ? 'お知らせを既読にしました' : 'お知らせを未読に戻しました', { canUndo: false, duration: 4200 });
+            }
+            return;
+          }
+
+          const openLink = e.target.closest('[data-s06-open-id]');
+          if (openLink) {
+            const id = openLink.getAttribute('data-s06-open-id');
+            if (id && typeof store.markNotificationRead === 'function') {
+              // Keep the clicked <a> connected during native navigation and defer DOM refresh.
+              s06SkipNextSync = true;
+              try {
+                store.markNotificationRead(id);
+              } finally {
+                s06SkipNextSync = false;
+              }
+              setTimeout(() => {
+                syncS06();
+              }, 0);
+            }
+          }
+        });
+      }
+
+      const snackbar = document.getElementById('s06-snackbar');
+      if (snackbar) {
+        snackbar.addEventListener('mouseenter', () => {
+          s06SnackbarPaused = true;
+          s06ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('mouseleave', () => {
+          s06SnackbarPaused = false;
+          if (!snackbar.contains(document.activeElement)) {
+            s06ScheduleSnackbarHide();
+          }
+        });
+        snackbar.addEventListener('focusin', () => {
+          s06SnackbarPaused = true;
+          s06ClearSnackbarTimer();
+        });
+        snackbar.addEventListener('focusout', (ev) => {
+          if (!snackbar.contains(ev.relatedTarget)) {
+            s06SnackbarPaused = false;
+            s06ScheduleSnackbarHide();
+          }
+        });
+      }
+
+      const undoBtn = document.getElementById('s06-btn-undo');
+      if (undoBtn) {
+        undoBtn.addEventListener('click', () => {
+          if (!s06UndoSnapshot || s06UndoSnapshot.length === 0) return;
+          const ids = s06UndoSnapshot;
+          s06UndoSnapshot = null;
+          s06HideSnackbar(false);
+          store.restoreNotificationsUnread(ids);
+          s06Announce(`${ids.length}件のお知らせを未読に戻しました。`);
+        });
+      }
+
+      const snackbarCloseBtn = document.getElementById('s06-btn-snackbar-close');
+      if (snackbarCloseBtn) {
+        snackbarCloseBtn.addEventListener('click', () => {
+          s06HideSnackbar(true);
+        });
+      }
+    }
+
+    syncS06();
+  }
+
+  function destroyS06() {
+    s06HideSnackbar(true);
+    s06SkipNextSync = false;
   }
 
   // =========================================================================
@@ -3220,9 +3796,12 @@ window.MachirikuScreens = (function() {
   // S10: 申込詳細・可否判断 (さかさま不動産 × shadcn/ui 仕様)
   // =========================================================================
   function renderS10(params) {
-    const appId = params?.id || "app-01";
+    const hasExplicitId = Boolean(params && params.id);
+    const appId = hasExplicitId ? params.id : "app-01";
     const state = store.getState();
-    const app = state.applications.find(a => a.id === appId) || state.applications[0];
+    const app = hasExplicitId
+      ? state.applications.find(a => a.id === appId)
+      : (state.applications.find(a => a.id === appId) || state.applications[0]);
     if (!app) return renderEmptyState('S10', "申し込みが見つかりません", "申し込み一覧から確認してください。", "#s09", "申し込み一覧へ");
     const prop = store.getPropertyById(app.propId) || store.getProperties()[0];
     if (!prop) return renderEmptyState('S10', "物件が見つかりません", "掲載が終了したか、まだ物件が登録されていません。", "#s01", "物件一覧へ");
@@ -10438,9 +11017,13 @@ window.MachirikuScreens = (function() {
   }
 
   function markAllNotifsRead() {
-    const state = store.getState();
-    state.notifications.forEach(n => n.isRead = true);
-    store.notify();
+    if (typeof store.markAllNotificationsRead === 'function') {
+      store.markAllNotificationsRead();
+    } else {
+      const state = store.getState();
+      state.notifications.forEach(n => n.isRead = true);
+      store.notify();
+    }
     MachirikuApp.showToast("すべての通知を既読にしました");
   }
 
@@ -10831,7 +11414,7 @@ window.MachirikuScreens = (function() {
 
   return {
     renderEmptyState, resetSearch, handlePropertyImageError,
-    renderS01, hydrateS02, renderS02, renderS03, renderS04, initS04, syncS04, destroyS04, renderS05, renderS06, renderS07,
+    renderS01, hydrateS02, renderS02, renderS03, renderS04, initS04, syncS04, destroyS04, renderS05, renderS06, initS06, syncS06, destroyS06, renderS07,
     renderS08, renderS09, renderS10, renderS11, renderS12, renderS13, renderS14,
     renderS15, renderS16, renderS17, renderS18, renderS19, renderS20, renderS21,
     renderS22, renderS23, renderS24, renderS25, renderS26, renderS27, renderS28,

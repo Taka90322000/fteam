@@ -207,9 +207,11 @@ window.MachirikuStore = (function() {
           delete saved.users[role].receivedCoupons;
         }
       }
+      const normalizedNotifications = saved.notifications.map(n => normalizeNotificationRecord(n));
       return {
         ...initial,
         ...saved,
+        notifications: normalizedNotifications,
         userAnsweredSurveys,
         userReceivedCoupons,
         userFollowedProps,
@@ -256,6 +258,10 @@ window.MachirikuStore = (function() {
         currentUser: sanitizedUsers[state.currentRole] || sanitizedUsers.resident
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      const unreadCount = Array.isArray(state.notifications)
+        ? state.notifications.filter(n => n && !n.isRead).length
+        : 0;
+      window.localStorage.setItem("machiriku_unread_notif_count", String(unreadCount));
       persistenceAvailable = true;
     } catch (_) { persistenceAvailable = false; }
   }
@@ -275,6 +281,120 @@ window.MachirikuStore = (function() {
   function notify(type = 'data', detail = {}) {
     saveState();
     listeners.forEach(fn => fn(state, { type, ...detail }));
+  }
+
+  let notifSeq = 0;
+
+  function createNotifId() {
+    notifSeq += 1;
+    return `notif-${Date.now()}-${notifSeq}`;
+  }
+
+  function formatNotifTimestamp(dateObj = new Date()) {
+    const d = dateObj instanceof Date && !Number.isNaN(dateObj.getTime()) ? dateObj : new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatNotifDate(dateStr) {
+    const raw = String(dateStr || "").trim();
+    const m = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (!m) return raw;
+    return `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
+  }
+
+  function normalizeNotificationRecord(raw) {
+    const item = raw && typeof raw === "object" ? raw : {};
+    const linkParams = (item.linkParams && typeof item.linkParams === "object" && !Array.isArray(item.linkParams))
+      ? { ...item.linkParams }
+      : {};
+    const createdAt = typeof item.createdAt === "string" && item.createdAt ? item.createdAt : "";
+    const dateText = typeof item.date === "string" && item.date
+      ? item.date
+      : (createdAt ? formatNotifTimestamp(new Date(createdAt)) : "");
+    return {
+      ...item,
+      id: typeof item.id === "string" && item.id ? item.id : createNotifId(),
+      type: typeof item.type === "string" && item.type ? item.type : "system",
+      title: String(item.title ?? ""),
+      body: String(item.body ?? ""),
+      date: dateText,
+      createdAt,
+      linkScreen: typeof item.linkScreen === "string" ? item.linkScreen : "",
+      linkParams,
+      propId: typeof item.propId === "string" ? item.propId : String(linkParams.propId || ""),
+      targetId: typeof item.targetId === "string" ? item.targetId : String(linkParams.id || linkParams.offerId || ""),
+      isRead: Boolean(item.isRead)
+    };
+  }
+
+  function pushNotification(entry = {}) {
+    if (!Array.isArray(state.notifications)) state.notifications = [];
+    const now = new Date();
+    const linkParams = (entry.linkParams && typeof entry.linkParams === "object" && !Array.isArray(entry.linkParams))
+      ? { ...entry.linkParams }
+      : {};
+    const notif = {
+      id: createNotifId(),
+      type: entry.type || "system",
+      title: String(entry.title ?? ""),
+      body: String(entry.body ?? ""),
+      date: entry.date || formatNotifTimestamp(now),
+      createdAt: now.toISOString(),
+      linkScreen: entry.linkScreen || "",
+      linkParams,
+      propId: entry.propId ? String(entry.propId) : "",
+      targetId: entry.targetId ? String(entry.targetId) : "",
+      isRead: false
+    };
+    state.notifications.unshift(notif);
+    return notif;
+  }
+
+  function markNotificationRead(notifId) {
+    if (!notifId || !Array.isArray(state.notifications)) return { changed: false, notification: null };
+    const notif = state.notifications.find(n => n && n.id === notifId);
+    if (!notif) return { changed: false, notification: null };
+    if (notif.isRead) return { changed: false, notification: notif };
+    notif.isRead = true;
+    notify("notification", { action: "read", notifId });
+    return { changed: true, notification: notif };
+  }
+
+  function toggleNotificationRead(notifId) {
+    if (!notifId || !Array.isArray(state.notifications)) return { changed: false, notification: null };
+    const notif = state.notifications.find(n => n && n.id === notifId);
+    if (!notif) return { changed: false, notification: null };
+    notif.isRead = !notif.isRead;
+    notify("notification", { action: "toggle", notifId, isRead: notif.isRead });
+    return { changed: true, isRead: notif.isRead, notification: notif };
+  }
+
+  function markAllNotificationsRead() {
+    if (!Array.isArray(state.notifications)) return [];
+    const unreadIds = state.notifications.filter(n => n && !n.isRead).map(n => n.id);
+    if (unreadIds.length === 0) return [];
+    state.notifications.forEach(n => {
+      if (n) n.isRead = true;
+    });
+    notify("notification", { action: "markAll", unreadIds });
+    return unreadIds;
+  }
+
+  function restoreNotificationsUnread(ids = []) {
+    if (!Array.isArray(state.notifications) || !Array.isArray(ids) || ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const restoredIds = [];
+    state.notifications.forEach(n => {
+      if (n && idSet.has(n.id) && n.isRead) {
+        n.isRead = false;
+        restoredIds.push(n.id);
+      }
+    });
+    if (restoredIds.length > 0) {
+      notify("notification", { action: "restoreUnread", restoredIds });
+    }
+    return restoredIds.length;
   }
 
   function resetState() {
@@ -620,14 +740,14 @@ window.MachirikuStore = (function() {
     };
 
     // 投票感謝通知とクーポン発行
-    state.notifications.unshift({
-      id: "notif-" + Date.now(),
+    pushNotification({
       type: "vote",
-      title: `【投票完了】${prop.title}への投票が反映されました`,
-      body: `第1希望「${data.SUBCATS[cleanRanks[0]]?.name || ''}」で投票しました。進捗通知を受け取れます。`,
-      date: "たった今",
+      title: `${prop.title}への投票が反映されました`,
+      body: `第1希望「${data.SUBCATS[cleanRanks[0]]?.name || ''}」で投票しました。今後の進捗や開店の動きをお知らせします。`,
       linkScreen: "s02",
-      isRead: false
+      linkParams: { id: prop.id },
+      propId: prop.id,
+      targetId: prop.id
     });
 
     notify();
@@ -717,14 +837,14 @@ window.MachirikuStore = (function() {
     }
 
     // オーナー宛通知
-    state.notifications.unshift({
-      id: "notif-" + Date.now(),
+    pushNotification({
       type: "application",
-      title: `【新規出店応募】${displayStoreName}様より応募がありました`,
-      body: `${prop?.title}に新しい出店申込が届きました。内容をご確認ください。`,
-      date: "たった今",
-      linkScreen: "o03",
-      isRead: false
+      title: `${prop?.title || "対象物件"}に${displayStoreName}様から出店応募`,
+      body: `新しい出店申込が届きました。応募内容・事業計画を確認して審査へ進めてください。`,
+      linkScreen: "o10",
+      linkParams: { id: newApp.id, propId: newApp.propId || "" },
+      propId: newApp.propId || "",
+      targetId: newApp.id
     });
 
     notify();
@@ -759,6 +879,18 @@ window.MachirikuStore = (function() {
       app.statusLabel = "見送り";
     } else if (newStatus === "withdrawn") {
       app.statusLabel = "応募辞退";
+    }
+
+    if (["consulting", "interviewing", "approved", "contracted", "rejected"].includes(newStatus)) {
+      pushNotification({
+        type: "application",
+        title: `${app.propTitle || "対象物件"}（${app.storeName}）が「${app.statusLabel}」に更新`,
+        body: `出店応募のステータスが「${app.statusLabel}」へ変更されました。詳細画面で最新状況を確認できます。`,
+        linkScreen: "o10",
+        linkParams: { id: app.id, propId: app.propId || "" },
+        propId: app.propId || "",
+        targetId: app.id
+      });
     }
 
     notify();
@@ -873,14 +1005,14 @@ window.MachirikuStore = (function() {
       existing.updatedAt = nowText;
 
       if (status === "SENT") {
-        state.notifications.unshift({
-          id: "notif-" + Date.now(),
+        pushNotification({
           type: "offer",
-          title: `【出店オファー】${existing.propTitle}のオーナーから出店打診が届きました`,
-          body: `${existing.businessName}様へ個別オファーが送信されました。応募状況確認画面から詳細を確認できます。`,
-          date: "たった今",
+          title: `${existing.propTitle}のオーナーから出店オファーが届きました`,
+          body: `${existing.businessName}様へ個別オファーが送信されました。条件を確認して応募へ進めます。`,
           linkScreen: "b02",
-          isRead: false
+          linkParams: { tab: "offers", offerId: existing.id },
+          propId: existing.propId || "",
+          targetId: existing.id
         });
       }
       notify();
@@ -914,14 +1046,14 @@ window.MachirikuStore = (function() {
 
     state.offers.unshift(newOffer);
     if (status === "SENT") {
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "offer",
-        title: `【出店オファー】${newOffer.propTitle}のオーナーから出店打診が届きました`,
-        body: `${newOffer.businessName}様へ出店オファーが届きました。条件を確認して応募へ進めます。`,
-        date: "たった今",
+        title: `${newOffer.propTitle}のオーナーから出店オファーが届きました`,
+        body: `${newOffer.businessName}様へ個別オファーが送信されました。条件を確認して応募へ進めます。`,
         linkScreen: "b02",
-        isRead: false
+        linkParams: { tab: "offers", offerId: newOffer.id },
+        propId: newOffer.propId || "",
+        targetId: newOffer.id
       });
     }
     notify();
@@ -939,28 +1071,28 @@ window.MachirikuStore = (function() {
     offer.updatedAt = nowText;
     if (nextStatus === "SENT") {
       offer.sentAt = nowText;
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "offer",
-        title: `【出店オファー】${offer.propTitle}のオーナーから出店打診が届きました`,
-        body: `${offer.businessName}様へ出店オファーが送信されました。`,
-        date: "たった今",
+        title: `${offer.propTitle}のオーナーから出店オファーが届きました`,
+        body: `${offer.businessName}様へ個別オファーが送信されました。条件を確認して応募へ進めます。`,
         linkScreen: "b02",
-        isRead: false
+        linkParams: { tab: "offers", offerId: offer.id },
+        propId: offer.propId || "",
+        targetId: offer.id
       });
     } else if (nextStatus === "ACCEPTED" || nextStatus === "DECLINED") {
       offer.respondedAt = nowText;
       if (responseNote) offer.responseNote = String(responseNote).trim();
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "offer",
         title: nextStatus === "ACCEPTED"
-          ? `【オファー承諾】${offer.businessName}様がオファーを承諾しました`
-          : `【オファー辞退】${offer.businessName}様より回答がありました`,
-        body: `${offer.propTitle}へのオファーが「${offer.statusLabel}」に更新されました。`,
-        date: "たった今",
+          ? `${offer.propTitle}へのオファーを${offer.businessName}様が承諾`
+          : `${offer.propTitle}へのオファーを${offer.businessName}様が辞退`,
+        body: `オファー回答が「${offer.statusLabel}」に更新されました。オファー履歴画面から内容を確認できます。`,
         linkScreen: "s13",
-        isRead: false
+        linkParams: { propId: offer.propId || "", offerId: offer.id },
+        propId: offer.propId || "",
+        targetId: offer.id
       });
     }
     notify();
@@ -1068,14 +1200,14 @@ window.MachirikuStore = (function() {
       prop.contractedStoreName = storeName;
     }
 
-    state.notifications.unshift({
-      id: "notif-" + Date.now(),
+    pushNotification({
       type: "contract",
-      title: `【契約記録保存】${record.propTitle}（${storeName}）`,
-      body: "契約情報が記録されました。オーナー・事業主双方で物件引渡し確認を完了してください。",
-      date: "たった今",
+      title: `${record.propTitle}（${storeName}）の契約情報を記録`,
+      body: "契約記録が保存されました。オーナー・事業主双方で物件引渡し確認を完了してください。",
       linkScreen: "s14",
-      isRead: false
+      linkParams: { id: record.applicationId || "", propId: record.propId || "" },
+      propId: record.propId || "",
+      targetId: record.applicationId || record.id
     });
 
     notify();
@@ -1110,26 +1242,26 @@ window.MachirikuStore = (function() {
         prop.statusLabel = "出店決定・開店準備中";
         prop.contractedStoreName = record.storeName;
       }
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "progress",
-        title: `【引渡し完了】${record.propTitle}で『${record.storeName}』の開店準備が始まります`,
-        body: "オーナー・事業主双方の引渡し確認が完了しました。事業主は出店計画を作成・公開できます。",
-        date: "たった今",
+        title: `${record.propTitle}で『${record.storeName}』の引渡しが完了`,
+        body: "オーナー・事業主双方の引渡し確認が完了し、開店準備へ進みます。事業主は出店計画を作成・公開できます。",
         linkScreen: "s15",
-        isRead: false
+        linkParams: { propId: record.propId || "", appId: record.applicationId || "" },
+        propId: record.propId || "",
+        targetId: record.propId || record.id
       });
     } else {
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "contract",
         title: actorRole === "business"
-          ? `【受領確認済】${record.storeName}様が物件受領を確認しました`
-          : `【引渡し確認済】${record.propTitle}のオーナーが引渡しを確認しました`,
+          ? `${record.propTitle}の物件受領を${record.storeName}様が確認`
+          : `${record.propTitle}の引渡しをオーナーが確認`,
         body: "相手側の確認が完了すると引渡し完了となり、出店計画の公開へ進めます。",
-        date: "たった今",
         linkScreen: "s14",
-        isRead: false
+        linkParams: { id: record.applicationId || "", propId: record.propId || "" },
+        propId: record.propId || "",
+        targetId: record.applicationId || record.id
       });
     }
 
@@ -1266,14 +1398,14 @@ window.MachirikuStore = (function() {
     syncPropertyStorePlan(prop.id);
 
     if (progressStatus === "OPENED" && prevProg !== "OPENED") {
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "progress",
-        title: `【開店のお知らせ】『${storeName}』が開店しました`,
-        body: `${prop.title}で『${storeName}』が営業を開始しました（開店日: ${openDate}）。`,
-        date: "たった今",
+        title: `${prop.title}で『${storeName}』が開店しました`,
+        body: `『${storeName}』が営業を開始しました（開店日：${openDate}）。開店のようすページで詳細を確認できます。`,
         linkScreen: "s05",
-        isRead: false
+        linkParams: { id: prop.id },
+        propId: prop.id,
+        targetId: prop.id
       });
     }
 
@@ -1359,16 +1491,14 @@ window.MachirikuStore = (function() {
     syncPropertyStorePlan(prop.id);
 
     if (publicationStatus === "PUBLISHED" && !wasPublished) {
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "progress",
-        title: `【開店のようす更新】『${resolvedStoreName}』${title}`,
-        body: plannedOpenOn
-          ? `${record.progressLabel}（${plannedOpenOn} 予定）。開店のようすページで最新情報をご覧いただけます。`
-          : `${record.progressLabel}の最新お知らせが公開されました。`,
-        date: "たった今",
+        title: `『${resolvedStoreName}』の開店レポートが更新されました`,
+        body: `「${title}」（${record.progressLabel}${plannedOpenOn ? `・${plannedOpenOn} 予定` : ""}）。開店のようすページで最新情報をご覧いただけます。`,
         linkScreen: "s05",
-        isRead: false
+        linkParams: { id: prop.id },
+        propId: prop.id,
+        targetId: record.id
       });
     }
 
@@ -1385,14 +1515,14 @@ window.MachirikuStore = (function() {
     plan.updatedAt = nowText;
     if (nextPubStatus === "PUBLISHED") {
       plan.publishedAt = nowText;
-      state.notifications.unshift({
-        id: "notif-" + Date.now(),
+      pushNotification({
         type: "progress",
-        title: `【開店のようす公開】『${plan.storeName}』${plan.title}`,
-        body: `${plan.progressLabel}のお知らせが公開されました。`,
-        date: "たった今",
+        title: `『${plan.storeName}』の開店レポートが公開されました`,
+        body: `「${plan.title}」（${plan.progressLabel}）が公開されました。開店のようすページで最新情報をご覧いただけます。`,
         linkScreen: "s05",
-        isRead: false
+        linkParams: { id: plan.propId || "" },
+        propId: plan.propId || "",
+        targetId: plan.id
       });
     }
     syncPropertyStorePlan(plan.propId);
@@ -2054,16 +2184,20 @@ window.MachirikuStore = (function() {
 
     syncActiveResidentWallet();
 
-    state.notifications.unshift({
-      id: "notif-" + Date.now(),
+    const surveyTitle = srv.title || srv.surveyTitle || "来店後アンケート";
+    const expireLabel = grantedReward ? formatNotifDate(grantedReward.expireDate) : "";
+    pushNotification({
       type: grantedReward ? "coupon" : "survey",
-      title: "アンケートへのご回答ありがとうございました",
+      title: grantedReward
+        ? `『${srv.storeName}』${grantedReward.discountValue}クーポンを獲得`
+        : `『${srv.storeName}』アンケート回答を受け付けました`,
       body: grantedReward
-        ? `『${srv.storeName}』で使える「${grantedReward.discountValue}」クーポンを獲得しました。`
-        : `『${srv.storeName}』へのご回答を受け付けました。`,
-      date: "たった今",
+        ? `「${surveyTitle}」へのご回答ありがとうございます。特典「${grantedReward.title || grantedReward.discountValue}」を進呈しました${expireLabel ? `（有効期限：${expireLabel}まで）` : ""}。`
+        : `「${surveyTitle}」へのご回答ありがとうございます。いただいたご意見は今後の店舗づくりに活かされます。`,
       linkScreen: grantedReward ? "s30" : "s26",
-      isRead: false
+      linkParams: grantedReward ? { id: grantedReward.id, tab: "USABLE" } : { id: srv.id },
+      propId: srv.propId || "",
+      targetId: grantedReward ? grantedReward.id : srv.id
     });
 
     notify();
@@ -2255,14 +2389,14 @@ window.MachirikuStore = (function() {
     prop.prPlan = planType;
     prop.prExpiresAt = "2026-11-30";
 
-    state.notifications.unshift({
-      id: "notif-" + Date.now(),
+    pushNotification({
       type: "system",
-      title: `【PR掲載開始】${prop.title}`,
-      body: `検索結果の最上部PR注目枠に掲載されました（プラン: ${planType}）`,
-      date: "たった今",
-      linkScreen: "s01",
-      isRead: false
+      title: `${prop.title}のPR広告掲載を開始しました`,
+      body: `検索結果の最上部PR注目枠に掲載されました（プラン：${planType}）。`,
+      linkScreen: "s02",
+      linkParams: { id: prop.id },
+      propId: prop.id,
+      targetId: prop.id
     });
 
     notify();
@@ -2637,6 +2771,10 @@ window.MachirikuStore = (function() {
     deleteProperty,
     getSurveyById,
     getCouponById,
-    getApplicationById
+    getApplicationById,
+    markNotificationRead,
+    toggleNotificationRead,
+    markAllNotificationsRead,
+    restoreNotificationsUnread
   };
 })();

@@ -36,7 +36,7 @@
   }
   String assetVersion = request.getParameter("assetVersion");
   if (assetVersion == null || assetVersion.trim().isEmpty()) {
-    assetVersion = "20261226_follow_mvc_v1";
+    assetVersion = "20261226_notify_mvc_v1";
   }
   String profileActionUrl = request.getContextPath() + "/jp/machiriku/servlet/user/Profile.action";
 %>
@@ -77,6 +77,14 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span id="header-role-badge-text">地域住民</span>
           </span>
+          <a id="header-notif-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationList.action" class="btn-header-action notification-link<%= "s06".equalsIgnoreCase(pageScreenId) ? " is-active" : "" %>"<%= "s06".equalsIgnoreCase(pageScreenId) ? " aria-current=\"page\"" : "" %> aria-label="お知らせ" title="お知らせ">
+            <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span id="header-notif-badge" class="badge-counter" hidden>0</span>
+          </a>
           <% if (isDemoSession) { %>
             <form action="${pageContext.request.contextPath}/jp/machiriku/servlet/auth/Logout.action" method="POST" class="header-inline-form">
               <input type="hidden" name="csrfToken" value="<%= Html.escape(logoutCsrfToken) %>">
@@ -109,7 +117,7 @@
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span id="header-role-badge-text"><%= "business".equalsIgnoreCase(userRole) ? "出店事業主" : ("owner".equalsIgnoreCase(userRole) ? "物件オーナー" : ("admin".equalsIgnoreCase(userRole) ? "運営管理者" : "地域住民")) %></span>
           </span>
-          <a href="${pageContext.request.contextPath}/index.jsp#s06" class="btn-header-action notification-link" aria-label="通知一覧">
+          <a id="header-notif-link" href="${pageContext.request.contextPath}/jp/machiriku/servlet/notification/NotificationList.action" class="btn-header-action notification-link<%= "s06".equalsIgnoreCase(pageScreenId) ? " is-active" : "" %>"<%= "s06".equalsIgnoreCase(pageScreenId) ? " aria-current=\"page\"" : "" %> aria-label="お知らせ" title="お知らせ">
             <svg class="m-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
